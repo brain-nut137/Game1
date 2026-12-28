@@ -34,7 +34,8 @@ input{font:600 16px 'Baloo 2',system-ui;padding:10px;border-radius:10px;border:2
 #log{height:30vh;overflow:auto;border:1px solid #8886;border-radius:10px;padding:8px;font-size:14px;overflow-wrap:anywhere}
 #row{display:flex;gap:6px}
 @media(max-width:800px){#log{height:90px}body{flex-direction:column}#stage{height:60%;flex:none}#panel{flex:1;width:auto;padding:10px}#msg{font-size:16px}button{padding:8px}.hud{width:min(44%,220px);font-size:12px;padding:2px 8px}#h1,#h3{top:62px}}
-</style></head><body>
+</style><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head><body>
 <div id="stage"><div class="hud" id="h0" hidden></div><div class="hud" id="h1" hidden></div><div class="hud" id="h2" hidden></div><div class="hud" id="h3" hidden></div><div id="pop"></div></div>
 <div id="panel"><div id="msg">The game has not started. If this message stays, open the file in an up-to-date Chrome or Edge.</div><div class="grid" id="btns"></div><div id="chat" hidden><div id="log"></div><div id="row"><input id="say" maxlength="200" placeholder="Message the room"><button id="sendb">Send</button></div></div></div>
 <script>addEventListener('error',e=>{document.getElementById('msg').textContent='Game error: '+(e.message||'something failed to load. Reload the page.')},true)</script>
@@ -200,12 +201,86 @@ async function animate(i,mv,j){
 let team,act,cpu;
 function mk(d){const[hp,...s]=d.s;return{d,max:hp*2+60,hp:hp*2+60,s,boost:1,st:null,mv:d.m.map(n=>({...M[n],left:M[n].pp}))}}
 let humans,used,me=null,step=0,rand=Math.random,inbox={},waiting={},netSend=null,netReady=false,netCleanup=null;
+const CONNECT_TIMEOUT_MS=15000,HOST_DISCOVERY_TIMEOUT_MS=12000,JOIN_CONFIRM_TIMEOUT_MS=10000,PEER_RESPONSE_TIMEOUT_MS=60000;
+let supabaseClient=null,activeChannel=null,disconnectTriggered=false;
 function seeded(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
-function deliver(k,v){if(waiting[k]){waiting[k](v);delete waiting[k]}else inbox[k]=v}
-const get=k=>new Promise(r=>{if(k in inbox){r(inbox[k]);delete inbox[k]}else waiting[k]=r});
-const send=(k,v)=>{if(netSend)netSend({k,v})};
-const lost=()=>{$('btns').innerHTML='';$('msg').textContent='A player disconnected. Reload the page to start again.'};
-async function decide(i,fn){if(me===null||!human(i))return fn();const k=step++;if(i===me){const v=await fn();send(k,v);return v}$('msg').textContent='Waiting for '+nm(i)+'…';return get(k)}
+function normalizeRoomCode(raw){return String(raw||'').trim().toLowerCase().replace(/\s+/g,'-').replace(/[^a-z0-9-]/g,'').replace(/-+/g,'-').replace(/^-|-$/g,'')}
+function getSupabaseClient(){
+ if(supabaseClient)return supabaseClient;
+ if(!window.supabase||typeof window.supabase.createClient!=='function'){
+  const err=new Error('Supabase JS client (@supabase/supabase-js v2) failed to load.');
+  console.error('[SUPABASE] Client initialization failed:',err);
+  throw err;
+ }
+ const apiKey=SUPABASE_ANON_KEY||SUPABASE_PUBLISHABLE_KEY;
+ if(!SUPABASE_URL||!apiKey){
+  const err=new Error('Missing Supabase URL or publishable/anon key.');
+  console.error('[SUPABASE] Client initialization failed:',err);
+  throw err;
+ }
+ supabaseClient=window.supabase.createClient(SUPABASE_URL,apiKey,{
+  realtime:{params:{eventsPerSecond:10},timeout:CONNECT_TIMEOUT_MS}
+ });
+ console.info('[SUPABASE] Client initialized');
+ return supabaseClient;
+}
+function rejectAllWaiting(reason){
+ Object.keys(waiting).forEach(k=>{
+  const entry=waiting[k];
+  delete waiting[k];
+  if(entry&&entry.timer)clearTimeout(entry.timer);
+  if(entry&&entry.reject)entry.reject(new Error(reason||'Connection lost'));
+ });
+}
+function deliver(k,v){
+ console.info('[BATTLE SYNC] Received decision:',{step:k,value:v});
+ if(waiting[k]){
+  const entry=waiting[k];
+  delete waiting[k];
+  if(entry.timer)clearTimeout(entry.timer);
+  entry.resolve(v);
+ }else inbox[k]=v;
+}
+const get=(k,who)=>new Promise((resolve,reject)=>{
+ if(k in inbox){const val=inbox[k];delete inbox[k];return resolve(val)}
+ const timer=setTimeout(()=>{
+  delete waiting[k];
+  const err=new Error('Timed out waiting for '+(who||'remote player')+' at step '+k);
+  console.error('[BATTLE SYNC] Synchronization timeout:',err);
+  reject(err);
+ },PEER_RESPONSE_TIMEOUT_MS);
+ waiting[k]={resolve,reject,timer};
+});
+const send=(k,v)=>{
+ if(!netSend){console.error('[BATTLE SYNC] Cannot send decision (no active transport):',{step:k});return}
+ console.info('[BATTLE SYNC] Sending decision:',{step:k,value:v});
+ netSend({k,v});
+};
+const lost=(reason)=>{
+ if(disconnectTriggered)return;
+ disconnectTriggered=true;
+ const text=reason||'A player disconnected. Reload the page to start again.';
+ console.error('[MULTIPLAYER] Unexpected disconnection:',text);
+ rejectAllWaiting(text);
+ $('btns').innerHTML='';
+ $('msg').textContent=text;
+};
+async function decide(i,fn){
+ if(me===null||!human(i))return fn();
+ const k=step++;
+ if(i===me){
+  const v=await fn();
+  send(k,v);
+  return v;
+ }
+ $('msg').textContent='Waiting for '+nm(i)+'…';
+ try{return await get(k,nm(i))}
+ catch(err){
+  console.error('[BATTLE SYNC] Synchronization failed:',err,{playerIndex:i,playerName:nm(i),step:k});
+  lost('Lost sync with '+nm(i)+'. Reload the page to start again.');
+  return new Promise(()=>{});
+ }
+}
 const clean=(t,n=16)=>String(t||'').replace(/[<>&"'`]/g,'').trim().slice(0,n);
 let names=[],myName='';
 function addChat(n,t){const log=$('log'),d=document.createElement('div'),w=document.createElement('b');w.textContent=n?n+': ':'';d.append(w,String(t).slice(0,200));log.append(d);while(log.children.length>100)log.firstChild.remove();log.scrollTop=log.scrollHeight}
@@ -215,67 +290,361 @@ function setup(){return new Promise(r=>{$('msg').textContent='Choose your name a
  const field=(ph,max,val)=>{const i=document.createElement('input');i.placeholder=ph;i.maxLength=max;i.value=val||'';b.append(i);return i};
  let saved='';try{saved=localStorage.getItem('pbName')||''}catch(e){}
  const n=field('Your username',16,saved),room=field('Room name, e.g. prem-park',20);
- [['Create room','host'],['Join room','join'],['Back','back']].forEach(([l,v])=>{const e=document.createElement('button');e.textContent=l;e.onclick=()=>{const name=clean(n.value),code=room.value.toLowerCase().replace(/[^a-z0-9]/g,'');
+ [['Create room','host'],['Join room','join'],['Back','back']].forEach(([l,v])=>{const e=document.createElement('button');e.textContent=l;e.onclick=()=>{const name=clean(n.value),code=normalizeRoomCode(room.value);
   if(v!='back'&&(!name||!code)){$('msg').textContent='Type both a username and a room name';return}
   try{localStorage.setItem('pbName',name)}catch(x){}b.innerHTML='';r(v=='back'?null:{host:v=='host',name,code})};b.append(e)})})}
 function stop(text){$('btns').innerHTML='';menu(text,[{l:'Back to menu',v:1}]).then(()=>location.reload())}
-function online({host,name,code}){return new Promise(start=>{myName=name;let begun=false,closed=false,joined=false,checked=false,hostId=null,ref=0,hb=null,waitTimer=null;
- const myId=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36);
- const topic='realtime:parkbrawl-'+code,apiKey=SUPABASE_ANON_KEY||SUPABASE_PUBLISHABLE_KEY;
- const wsUrl=SUPABASE_URL.replace(/^http/i,'ws').replace(/\/+$/,'')+'/realtime/v1/websocket?apikey='+encodeURIComponent(apiKey)+'&vsn=1.0.0';
- const cleanup=()=>{if(closed)return;closed=true;netReady=false;if(hb){clearInterval(hb);hb=null}if(waitTimer){clearTimeout(waitTimer);waitTimer=null}try{if(ws&&ws.readyState<=1)ws.close()}catch(e){}};
- netCleanup=cleanup;addEventListener('beforeunload',cleanup);
- const fail=msg=>{cleanup();if(!begun)stop(msg||'Could not connect to Supabase. Check your internet.')};
- const open=()=>{$('chat').hidden=false};
- $('msg').textContent='Connecting…';
- let ws;try{ws=new WebSocket(wsUrl)}catch(e){return fail('WebSocket is not supported in this browser.')}
- const raw=obj=>{if(!closed&&ws.readyState===1)ws.send(JSON.stringify(obj))};
- const bcast=data=>{if(joined)raw({topic,event:'broadcast',payload:{type:'broadcast',event:'msg',payload:data},ref:String(++ref)})};
- const track=()=>raw({topic,event:'presence',payload:{type:'presence',event:'track',payload:{id:myId,host:!!host,name:myName,joinedAt:Date.now()}},ref:String(++ref)});
- netSend=bcast;let joinRef=null,peers=[];
- const lobbyHost=()=>menu(`Room “${code}” (${names.length}/4): ${names.join(', ')}. Empty seats become CPU.`,[{l:'Start battle',v:1,off:!peers.length},{l:'Leave room',v:0}]).then(v=>{if(!v){cleanup();return location.reload()}begun=true;const seed=Math.random()*1e9|0,h=names.map((_,j)=>j),seats=[{id:myId,seat:0},...peers.map((p,j)=>({id:p.id,seat:j+1}))];bcast({start:{seed,h,seats,names}});me=0;start({seed,h})});
- const lobbyGuest=()=>menu(`Room “${code}” (${names.length}/4): ${names.join(', ')}. Waiting for the host to start…`,[{l:'Leave room',v:1}]).then(()=>{cleanup();location.reload()});
- const updateHost=()=>{bcast({lobby:names});lobbyHost()};
- const sendJoin=()=>{if(closed||!hostId||checked)return;checked=true;if(waitTimer){clearTimeout(waitTimer);waitTimer=null}open();bcast({join:name,from:myId})};
- const scanPres=state=>{let found=null;Object.values(state||{}).forEach(entry=>{const ms=entry&&entry.metas||[];ms.forEach(m=>{if(m&&m.host&&m.id&&m.id!==myId)found=m.id})});return found};
- ws.onopen=()=>{joinRef=String(++ref);raw({topic,event:'phx_join',payload:{config:{broadcast:{self:false,ack:false},presence:{key:myId}}},ref:joinRef});hb=setInterval(()=>raw({topic:'phoenix',event:'heartbeat',payload:{},ref:String(++ref)}),25000)};
- ws.onerror=()=>fail('Could not connect to Supabase. Check your internet and Realtime settings.');
- ws.onclose=()=>{if(!closed){netReady=false;if(hb){clearInterval(hb);hb=null}if(begun)lost();else if(joined)fail('Connection lost. Check your internet.')}};
- ws.onmessage=ev=>{let msg;try{msg=JSON.parse(ev.data)}catch(e){return}
-  if(msg.topic!==topic)return;
-  if(msg.event==='phx_reply'&&msg.ref===joinRef){
-   if(msg.payload&&msg.payload.status==='ok'){joined=true;netReady=true;if(!host){waitTimer=setTimeout(()=>{if(!hostId&&!closed)fail('No room with that name. Check the spelling.')},2500)}}
-   else fail('Could not join room channel. Check your Supabase project settings.');
-   return}
-  if(msg.event==='presence_state'){
-   const otherHost=scanPres(msg.payload);
-   if(host){if(otherHost)return fail('That room name is already taken. Pick another.');if(!checked){checked=true;names=[name];track();open();addChat('','Room created. Tell your friends the room name: '+code);lobbyHost()}}
-   else{track();if(otherHost){hostId=otherHost;sendJoin()}}
-   return}
-  if(msg.event==='presence_diff'){
-   const joins=msg.payload&&msg.payload.joins||{},leaves=msg.payload&&msg.payload.leaves||{};
-   if(!host&&!hostId){const h=scanPres(joins);if(h){hostId=h;sendJoin()}}
-   Object.keys(leaves).forEach(lid=>{
-    if(host){const j=peers.findIndex(p=>p.id===lid);if(j<0)return;const who=peers[j].name;if(begun)return lost();peers.splice(j,1);names=[myName,...peers.map(p=>p.name)];const t=who+' left';addChat('',t);bcast({chat:{n:'',t}});updateHost()}
-    else if(lid===hostId){if(!closed)lost()}});
-   return}
-  if(msg.event==='broadcast'&&msg.payload&&msg.payload.event==='msg'){
-   const x=msg.payload.payload||{};
-   if(x.to&&x.to!==myId)return;
-   if(host){
-    if(x.join!==undefined&&x.from){if(peers.some(p=>p.id===x.from)||x.from===myId)return;if(begun||peers.length>=3){bcast({to:x.from,full:1});return}
-     const base=clean(x.join)||'Player';let who=base;for(let k=2;names.includes(who);k++)who=base.slice(0,13)+' '+k;
-     peers.push({id:x.from,name:who});names=[myName,...peers.map(p=>p.name)];bcast({to:x.from,you:who});const t=who+' joined';addChat('',t);bcast({chat:{n:'',t}});updateHost();return}
-    if(x.chat){addChat(clean(x.chat.n),x.chat.t);return}
-    if(x.k!==undefined)deliver(x.k,x.v);
-   }else{
-    if(x.full){cleanup();return stop('That room is full or the battle has already started.')}
-    if(x.you)myName=x.you;
-    else if(x.chat)addChat(clean(x.chat.n),x.chat.t);
-    else if(x.lobby){names=x.lobby.map(v=>clean(v));lobbyGuest()}
-    else if(x.start){const seatObj=(x.start.seats||[]).find(s=>s.id===myId);if(!seatObj)return;begun=true;me=seatObj.seat;names=x.start.names.map(v=>clean(v));$('btns').innerHTML='';start(x.start)}
-    else if(x.k!==undefined)deliver(x.k,x.v);
-   }}}})}
+function online({host,name,code}){
+ // Ensure no duplicate channel/session stays alive
+ if(netCleanup){try{netCleanup()}catch(e){console.warn('[MULTIPLAYER] Prior cleanup warning:',e)}}
+ return new Promise(start=>{
+  myName=name;
+  disconnectTriggered=false;
+  inbox={};waiting={};step=0;names=[];
+  let begun=false,closed=false,subscribed=false,checked=false,confirmed=false,hostId=null;
+  let subscribeTimer=null,discoveryTimer=null,joinTimer=null,hostInitTimer=null;
+  const joinedAt=Date.now();
+  const myId=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36);
+  const channelName='parkbrawl-'+code;
+  let client=null,channel=null,peers=[];
+
+  const clearTimers=()=>{
+   if(subscribeTimer){clearTimeout(subscribeTimer);subscribeTimer=null}
+   if(discoveryTimer){clearTimeout(discoveryTimer);discoveryTimer=null}
+   if(joinTimer){clearTimeout(joinTimer);joinTimer=null}
+   if(hostInitTimer){clearTimeout(hostInitTimer);hostInitTimer=null}
+  };
+  const onUnload=()=>cleanup();
+  const cleanup=()=>{
+   if(closed)return;
+   closed=true;
+   netReady=false;
+   netSend=null;
+   clearTimers();
+   removeEventListener('beforeunload',onUnload);
+   rejectAllWaiting('Left room');
+   const ch=channel;channel=null;
+   if(ch&&activeChannel===ch)activeChannel=null;
+   if(ch&&client){
+    console.info('[ROOM] Cleaning up channel:',{roomCode:code,channelName,playerId:myId});
+    try{
+     const res=client.removeChannel(ch);
+     if(res&&typeof res.catch==='function')res.catch(err=>console.error('[SUPABASE] Channel removal failed:',err,{roomCode:code}));
+    }catch(err){console.error('[SUPABASE] Channel removal error:',err,{roomCode:code})}
+   }
+  };
+  netCleanup=cleanup;
+  addEventListener('beforeunload',onUnload);
+
+  const fail=(msg,err)=>{
+   if(err)console.error('[ROOM] Room error:',err,{roomCode:code,role:host?'host':'guest',playerId:myId});
+   cleanup();
+   if(!begun)stop(msg||'Could not connect to Supabase. Check your internet.');
+  };
+  const open=()=>{$('chat').hidden=false};
+
+  console.info(host?'[ROOM] Creating room:':'[ROOM] Attempting to join:',code,{playerName:myName,playerId:myId,channelName});
+  $('msg').textContent=host?'Creating room…':'Joining room…';
+
+  try{client=getSupabaseClient()}
+  catch(err){return fail('Supabase client could not initialize. Check your internet connection and reload.',err)}
+
+  if(activeChannel){
+   console.warn('[ROOM] Removing stale active channel before joining:',{roomCode:code});
+   try{client.removeChannel(activeChannel)}catch(e){console.warn('[SUPABASE] Stale channel removal warning:',e)}
+   activeChannel=null;
+  }
+
+  channel=client.channel(channelName,{
+   config:{
+    broadcast:{self:false,ack:true},
+    presence:{key:myId}
+   }
+  });
+  activeChannel=channel;
+
+  const bcast=async data=>{
+   if(closed||!channel||!subscribed){
+    console.error('[BROADCAST] Message transmission skipped (channel not ready):',{roomCode:code,event:'msg',subscribed,closed,payloadKeys:Object.keys(data||{})});
+    return;
+   }
+   try{
+    console.info('[BROADCAST] Sending:',{roomCode:code,keys:Object.keys(data||{}),to:data&&data.to||null});
+    const status=await channel.send({type:'broadcast',event:'msg',payload:data});
+    if(status!=='ok')console.error('[BROADCAST] Message transmission failed:',{status,roomCode:code,keys:Object.keys(data||{})});
+   }catch(err){
+    console.error('[BROADCAST] Message transmission failed:',err,{roomCode:code,playerId:myId,keys:Object.keys(data||{})});
+   }
+  };
+  netSend=bcast;
+
+  const trackPresence=async(isHost)=>{
+   if(closed||!channel)return;
+   const payload={id:myId,host:!!isHost,name:myName,joinedAt};
+   try{
+    console.info('[PRESENCE] Tracking player:',{roomCode:code,playerId:myId,name:myName,host:!!isHost});
+    const status=await channel.track(payload);
+    if(status!=='ok')console.error('[PRESENCE] Tracking failed:',{status,roomCode:code,playerId:myId});
+   }catch(err){
+    console.error('[PRESENCE] Tracking failed:',err,{roomCode:code,playerId:myId});
+   }
+  };
+
+  const scanHosts=state=>{
+   const hosts=[];
+   Object.values(state||{}).forEach(metas=>{
+    (metas||[]).forEach(m=>{
+     if(m&&m.host&&m.id&&m.id!==myId)hosts.push(m);
+    });
+   });
+   return hosts;
+  };
+  const pickPrimaryHost=hosts=>{
+   if(!hosts.length)return null;
+   return hosts.sort((a,b)=>(a.joinedAt||0)-(b.joinedAt||0)||String(a.id).localeCompare(String(b.id)))[0];
+  };
+
+  const renderLobbyHost=()=>{
+   if(begun||closed)return;
+   $('msg').textContent=`Room “${code}” (${names.length}/4): ${names.join(', ')}. Empty seats become CPU.`;
+   const b=$('btns');b.innerHTML='';
+   const startBtn=document.createElement('button');
+   startBtn.textContent='Start battle';
+   startBtn.disabled=!peers.length;
+   startBtn.onclick=()=>{
+    if(begun||closed||!peers.length)return;
+    begun=true;
+    const seed=Math.random()*1e9|0,h=names.map((_,j)=>j),seats=[{id:myId,seat:0},...peers.map((p,j)=>({id:p.id,seat:j+1}))];
+    console.info('[BATTLE SYNC] Host initializing battle:',{roomCode:code,seed,players:names,seats});
+    bcast({start:{seed,h,seats,names}});
+    me=0;b.innerHTML='';
+    start({seed,h});
+   };
+   const leaveBtn=document.createElement('button');
+   leaveBtn.textContent='Leave room';
+   leaveBtn.onclick=()=>{console.info('[ROOM] Host leaving room:',code);cleanup();location.reload()};
+   b.append(startBtn,leaveBtn);
+  };
+  const renderLobbyGuest=()=>{
+   if(begun||closed)return;
+   $('msg').textContent=`Room “${code}” (${names.length}/4): ${names.join(', ')}. Waiting for the host to start…`;
+   const b=$('btns');b.innerHTML='';
+   const leaveBtn=document.createElement('button');
+   leaveBtn.textContent='Leave room';
+   leaveBtn.onclick=()=>{console.info('[ROOM] Guest leaving room:',code);cleanup();location.reload()};
+   b.append(leaveBtn);
+  };
+  const updateHost=()=>{bcast({lobby:names});renderLobbyHost()};
+
+  const finalizeHost=()=>{
+   if(closed||checked)return;
+   if(hostInitTimer){clearTimeout(hostInitTimer);hostInitTimer=null}
+   const otherHosts=scanHosts(channel.presenceState());
+   if(otherHosts.length){
+    console.error('[ROOM] Room creation rejected (name already taken):',{roomCode:code,existingHosts:otherHosts.map(h=>h.id)});
+    return fail('That room name is already taken. Pick another.');
+   }
+   checked=true;
+   names=[myName];
+   trackPresence(true);
+   open();
+   addChat('','Room created. Tell your friends the room name: '+code);
+   console.info('[ROOM] Host lobby ready:',{roomCode:code,hostId:myId});
+   renderLobbyHost();
+  };
+
+  const sendJoinRequest=foundHost=>{
+   if(closed||checked||!foundHost)return;
+   checked=true;
+   hostId=foundHost.id;
+   if(discoveryTimer){clearTimeout(discoveryTimer);discoveryTimer=null}
+   console.info('[ROOM] Host detected; sending join request:',{roomCode:code,hostId,guestId:myId,guestName:myName});
+   $('msg').textContent='Host found. Joining room…';
+   bcast({join:myName,from:myId});
+   joinTimer=setTimeout(()=>{
+    if(!confirmed&&!closed){
+     const err=new Error('Host did not respond to join request within '+JOIN_CONFIRM_TIMEOUT_MS+'ms');
+     console.error('[ROOM] Join confirmation timed out:',err,{roomCode:code,hostId,guestId:myId});
+     fail('The host did not respond in time. Please try again.',err);
+    }
+   },JOIN_CONFIRM_TIMEOUT_MS);
+  };
+
+  const confirmGuestPresence=()=>{
+   if(confirmed)return;
+   confirmed=true;
+   if(joinTimer){clearTimeout(joinTimer);joinTimer=null}
+   open();
+   trackPresence(false);
+   console.info('[ROOM] Guest joined room:',{roomCode:code,hostId,guestId:myId,assignedName:myName});
+  };
+
+  const handlePresenceLeave=(key,leftPresences)=>{
+   const ids=new Set();
+   if(key)ids.add(key);
+   (leftPresences||[]).forEach(m=>{if(m&&m.id)ids.add(m.id)});
+   ids.forEach(lid=>{
+    if(lid===myId)return;
+    console.info('[PRESENCE] Player left:',{roomCode:code,leftId:lid,role:host?'host':'guest'});
+    if(host){
+     const j=peers.findIndex(p=>p.id===lid);
+     if(j<0)return;
+     const who=peers[j].name;
+     if(begun)return lost(who+' disconnected. Reload the page to start again.');
+     peers.splice(j,1);
+     names=[myName,...peers.map(p=>p.name)];
+     const t=who+' left';
+     addChat('',t);
+     bcast({chat:{n:'',t}});
+     updateHost();
+    }else if(lid===hostId){
+     if(closed)return;
+     if(begun)lost('The host disconnected. Reload the page to start again.');
+     else fail('The host disconnected and closed the room.');
+    }
+   });
+  };
+
+  channel
+   .on('presence',{event:'sync'},()=>{
+    if(closed)return;
+    const state=channel.presenceState();
+    const count=Object.keys(state||{}).length;
+    console.info('[PRESENCE] Sync:',{roomCode:code,presentCount:count,role:host?'host':'guest'});
+    if(!subscribed)return;
+    if(host){
+     if(!checked)finalizeHost();
+     else if(!begun){
+      const otherHosts=scanHosts(state);
+      const primary=pickPrimaryHost([...otherHosts,{id:myId,joinedAt}]);
+      if(primary&&primary.id!==myId){
+       console.error('[ROOM] Host collision detected; yielding:',{roomCode:code,winner:primary.id,myId});
+       fail('That room name is already taken. Pick another.');
+      }
+     }
+    }else if(!checked){
+     const found=pickPrimaryHost(scanHosts(state));
+     if(found)sendJoinRequest(found);
+    }
+   })
+   .on('presence',{event:'join'},({key,newPresences})=>{
+    if(closed)return;
+    console.info('[PRESENCE] Player joined channel:',{roomCode:code,key,count:(newPresences||[]).length});
+    if(!host&&!checked){
+     const found=pickPrimaryHost((newPresences||[]).filter(m=>m&&m.host&&m.id&&m.id!==myId));
+     if(found)sendJoinRequest(found);
+    }
+   })
+   .on('presence',{event:'leave'},({key,leftPresences})=>{
+    if(closed)return;
+    handlePresenceLeave(key,leftPresences);
+   })
+   .on('broadcast',{event:'msg'},({payload})=>{
+    if(closed)return;
+    const x=payload||{};
+    if(!x||typeof x!=='object'){console.error('[BROADCAST] Malformed message payload:',payload);return}
+    if(x.to&&x.to!==myId)return;
+    console.info('[BROADCAST] Received:',{roomCode:code,keys:Object.keys(x),from:x.from||null});
+    if(host){
+     if(x.join!==undefined&&x.from){
+      if(peers.some(p=>p.id===x.from)||x.from===myId)return;
+      if(begun||peers.length>=3){
+       console.warn('[ROOM] Full room rejection:',{roomCode:code,from:x.from,begun,peerCount:peers.length});
+       bcast({to:x.from,full:1});
+       return;
+      }
+      const base=clean(x.join)||'Player';let who=base;
+      for(let k=2;names.includes(who);k++)who=base.slice(0,13)+' '+k;
+      peers.push({id:x.from,name:who});
+      names=[myName,...peers.map(p=>p.name)];
+      console.info('[ROOM] Accepted guest:',{roomCode:code,guestId:x.from,assignedName:who,totalPlayers:names.length});
+      bcast({to:x.from,you:who});
+      const t=who+' joined';addChat('',t);bcast({chat:{n:'',t}});
+      updateHost();
+      return;
+     }
+     if(x.chat){addChat(clean(x.chat.n),x.chat.t);return}
+     if(x.k!==undefined)deliver(x.k,x.v);
+    }else{
+     if(x.full){
+      console.warn('[ROOM] Rejected — room full or battle started:',{roomCode:code,guestId:myId});
+      cleanup();
+      return stop('That room is full or the battle has already started.');
+     }
+     if(x.you){
+      myName=clean(x.you)||myName;
+      confirmGuestPresence();
+     }else if(x.chat){
+      addChat(clean(x.chat.n),x.chat.t);
+     }else if(x.lobby){
+      confirmGuestPresence();
+      names=x.lobby.map(v=>clean(v));
+      renderLobbyGuest();
+     }else if(x.start){
+      const seatObj=(x.start.seats||[]).find(s=>s.id===myId);
+      if(!seatObj){console.error('[BATTLE SYNC] Start message missing seat for this player:',{roomCode:code,myId,seats:x.start.seats});return}
+      begun=true;me=seatObj.seat;names=(x.start.names||[]).map(v=>clean(v));
+      console.info('[BATTLE SYNC] Battle start received:',{roomCode:code,seed:x.start.seed,seat:me,players:names});
+      $('btns').innerHTML='';
+      start(x.start);
+     }else if(x.k!==undefined){
+      deliver(x.k,x.v);
+     }
+    }
+   });
+
+  subscribeTimer=setTimeout(()=>{
+   if(!subscribed&&!closed){
+    const err=new Error('Channel subscription timed out after '+CONNECT_TIMEOUT_MS+'ms');
+    console.error('[SUPABASE] Channel subscription timeout:',err,{roomCode:code,channelName});
+    fail('Connection timed out. Check your internet and try again.',err);
+   }
+  },CONNECT_TIMEOUT_MS);
+
+  channel.subscribe((status,err)=>{
+   console.info('[SUPABASE] Channel status:',status,{roomCode:code,channelName});
+   if(closed)return;
+   if(status==='SUBSCRIBED'){
+    if(subscribeTimer){clearTimeout(subscribeTimer);subscribeTimer=null}
+    subscribed=true;
+    netReady=true;
+    console.info('[MULTIPLAYER] Connection established',{roomCode:code,role:host?'host':'guest',playerId:myId});
+    if(host){
+     // Allow initial presence_state sync a brief moment to arrive before finalizing host claim
+     hostInitTimer=setTimeout(()=>{if(!checked&&!closed)finalizeHost()},800);
+    }else{
+     $('msg').textContent='Looking for room “'+code+'”…';
+     const foundNow=pickPrimaryHost(scanHosts(channel.presenceState()));
+     if(foundNow)sendJoinRequest(foundNow);
+     else{
+      discoveryTimer=setTimeout(()=>{
+       if(!checked&&!closed){
+        const derr=new Error('No host detected in room within '+HOST_DISCOVERY_TIMEOUT_MS+'ms');
+        console.error('[ROOM] Room not found:',derr,{roomCode:code,channelName});
+        fail('No room with that name. Check the spelling and make sure the host has created it.',derr);
+       }
+      },HOST_DISCOVERY_TIMEOUT_MS);
+     }
+    }
+   }else if(status==='TIMED_OUT'){
+    const terr=err||new Error('Realtime channel timed out');
+    console.error('[SUPABASE] Connection failed (TIMED_OUT):',terr,{roomCode:code,channelName});
+    if(!begun)fail('Connection to Supabase timed out. Check your internet and try again.',terr);
+    else console.warn('[MULTIPLAYER] Realtime timed out during battle; waiting for reconnection');
+   }else if(status==='CHANNEL_ERROR'){
+    const cerr=err||new Error('Realtime channel error');
+    console.error('[SUPABASE] Connection failed (CHANNEL_ERROR):',cerr,{roomCode:code,channelName});
+    if(!begun&&!subscribed)fail('Could not connect to Supabase. Check your internet and Realtime settings.',cerr);
+    else console.warn('[MULTIPLAYER] Channel error after subscribe; Supabase client will attempt reconnection');
+   }else if(status==='CLOSED'){
+    netReady=false;
+    console.error('[SUPABASE] Unexpected channel closure:',{roomCode:code,channelName,begun});
+    if(begun)lost('Connection lost. Reload the page to start again.');
+    else if(subscribed)fail('Connection lost. Check your internet and try again.');
+   }
+  });
+ });
+}
 const ALL=[0,1,2,3],P=i=>team[i][act[i]],human=i=>humans.includes(i),nm=i=>(human(i)?names[i]||'Player '+(i+1):'CPU '+(i+1))+(side(i)?' (red)':' (green)'),
 alive=i=>team[i].some(c=>c.hp>0),foes=i=>ALL.filter(j=>side(j)!=side(i)&&P(j).hp>0);
 function hud(){ALL.forEach(i=>{const c=P(i),f=c.hp/c.max,h=$('h'+i);h.hidden=false;h.innerHTML=`<small>${nm(i)}</small><br><b>${c.mega?'Mega ':''}${c.d.legend?'★ ':''}${c.d.n}</b> ${c.d.t}${c.st?' ('+c.st+')':''}<div class="bar"><i style="width:${f*100}%;background:${f>.5?'#35b86b':f>.2?'#e8a91c':'#d8414f'}"></i></div>${Math.ceil(c.hp)}/${c.max} ${team[i].map(x=>x.hp>0?'●':'○').join('')}`})}
@@ -318,7 +687,7 @@ async function use(i,{m,t}){const a=P(i),self=m.k=='h'||m.k=='b';if(a.hp<=0)retu
  await faint(t)}
 async function faint(i){const c=P(i),g=slot[i].children[0];if(c.hp>0||!g)return;await say(c.d.n+' fainted!',200);await tween(700,p=>{g.rotation.x=p*1.5;g.scale.setScalar(g.userData.k*(1-p*.99))});slot[i].clear()}
 async function game(){
- const mode=await menu('Park Brawl 2v2: green team vs red team',[...(window.WebSocket&&SUPABASE_URL&&(SUPABASE_ANON_KEY||SUPABASE_PUBLISHABLE_KEY)&&navigator.onLine?[{l:'Play online<small>rooms and chat</small>',v:'net',c:'#3b5d8a'}]:[]),{l:'4 players',v:ALL},{l:'2 players vs CPU<small>you are partners</small>',v:[0,1]},{l:'Me + CPU partner',v:[0]},{l:'2 players, facing off<small>each with a CPU partner</small>',v:[0,2]}]);
+ const mode=await menu('Park Brawl 2v2: green team vs red team',[...(SUPABASE_URL&&(SUPABASE_ANON_KEY||SUPABASE_PUBLISHABLE_KEY)&&navigator.onLine?[{l:'Play online<small>rooms and chat</small>',v:'net',c:'#3b5d8a'}]:[]),{l:'4 players',v:ALL},{l:'2 players vs CPU<small>you are partners</small>',v:[0,1]},{l:'Me + CPU partner',v:[0]},{l:'2 players, facing off<small>each with a CPU partner</small>',v:[0,2]}]);
  if(Array.isArray(mode))humans=mode;else{const o=await setup();if(!o)return game();const g=await online(o);humans=g.h;rand=seeded(g.seed)}
  const pool=[...DEX].map(d=>[rand(),d]).sort((a,b)=>a[0]-b[0]).map(a=>a[1]);
  team=ALL.map(i=>pool.slice(i*6,i*6+6).map(mk));act=[0,0,0,0];used=[false,false,false,false];team[0][0]=mk(LEGEND);
