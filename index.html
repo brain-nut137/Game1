@@ -286,25 +286,90 @@ let names=[],myName='';
 function addChat(n,t){const log=$('log'),d=document.createElement('div'),w=document.createElement('b');w.textContent=n?n+': ':'';d.append(w,String(t).slice(0,200));log.append(d);while(log.children.length>100)log.firstChild.remove();log.scrollTop=log.scrollHeight}
 $('say').onkeydown=e=>{if(e.key=='Enter')sendChat()};$('sendb').onclick=()=>sendChat();
 function sendChat(){const t=$('say').value.trim().slice(0,200);if(!t||!netReady||!netSend)return;$('say').value='';addChat(myName,t);netSend({chat:{n:myName,t}})}
-function setup(){return new Promise(r=>{$('msg').textContent='Choose your name and a room';const b=$('btns');b.innerHTML='';
+const MODES={
+ duo:{key:'duo',label:'DUO MODE',maxPlayers:2,desc:'1v1 (max 2 players)'},
+ squad:{key:'squad',label:'SQUAD MODE',maxPlayers:4,desc:'2v2 (max 4 players)'}
+};
+function generateRoomCode(){
+ const words=['park','leaf','bolt','wind','frost','flame','shade','stone','claw','brawl'];
+ const w=words[Math.floor(Math.random()*words.length)];
+ const n=1000+Math.floor(Math.random()*9000);
+ return w+'-'+n;
+}
+function getOrCreatePlayerId(code){
+ try{
+  const sk='pbPid:'+code;
+  const saved=sessionStorage.getItem(sk);
+  if(saved)return saved;
+  const id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36);
+  sessionStorage.setItem(sk,id);
+  return id;
+ }catch(e){
+  return (window.crypto&&crypto.randomUUID)?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36);
+ }
+}
+async function callRoomRpc(client,fnName,params){
+ if(!client||typeof client.rpc!=='function')return{skipped:true};
+ try{
+  const res=await client.rpc(fnName,params);
+  if(res&&res.error){
+   const code=res.error.code||'',msg=String(res.error.message||'');
+   // Graceful fallback when schema SQL hasn't been executed on the Supabase project yet
+   if(code==='PGRST202'||code==='42883'||code==='42P01'||msg.includes('Could not find the function')||msg.includes('does not exist')){
+    console.warn('[SUPABASE] Room RPC unavailable (deploy supabase_rooms_schema.sql for server-side validation):',{fnName,code,message:msg});
+    return{skipped:true};
+   }
+   console.error('[SUPABASE] Room RPC error:',res.error,{fnName});
+   return{ok:false,error:'RPC_ERROR',message:msg};
+  }
+  return res&&res.data?res.data:{ok:true};
+ }catch(err){
+  console.warn('[SUPABASE] Room RPC exception (falling back to Realtime validation):',err,{fnName});
+  return{skipped:true};
+ }
+}
+function setup(){return new Promise(async resolve=>{
+ const modeChoice=await menu('Choose multiplayer mode',[
+  {l:'DUO MODE<small>Maximum 2 players (1v1)</small>',v:'duo',c:'#3b5d8a'},
+  {l:'SQUAD MODE<small>Maximum 4 players (2v2)</small>',v:'squad',c:'#2f6f4e'},
+  {l:'Back',v:'back'}
+ ]);
+ if(modeChoice==='back')return resolve(null);
+ const cfg=MODES[modeChoice]||MODES.squad;
+ $('msg').textContent=`${cfg.label} (${cfg.desc}) — Enter your name and room code`;
+ const b=$('btns');b.innerHTML='';
  const field=(ph,max,val)=>{const i=document.createElement('input');i.placeholder=ph;i.maxLength=max;i.value=val||'';b.append(i);return i};
  let saved='';try{saved=localStorage.getItem('pbName')||''}catch(e){}
- const n=field('Your username',16,saved),room=field('Room name, e.g. prem-park',20);
- [['Create room','host'],['Join room','join'],['Back','back']].forEach(([l,v])=>{const e=document.createElement('button');e.textContent=l;e.onclick=()=>{const name=clean(n.value),code=normalizeRoomCode(room.value);
-  if(v!='back'&&(!name||!code)){$('msg').textContent='Type both a username and a room name';return}
-  try{localStorage.setItem('pbName',name)}catch(x){}b.innerHTML='';r(v=='back'?null:{host:v=='host',name,code})};b.append(e)})})}
+ const n=field('Your username',16,saved);
+ const room=field('Room code (leave blank to generate)',20);
+ const makeBtn=(l,v)=>{const e=document.createElement('button');e.textContent=l;e.onclick=()=>{
+  if(v==='back'){b.innerHTML='';return resolve(null)}
+  const name=clean(n.value);
+  let code=normalizeRoomCode(room.value);
+  if(v==='host'&&!code)code=generateRoomCode();
+  if(!name||!code){$('msg').textContent=v==='host'?'Enter your username first':'Type both a username and a room code';return}
+  try{localStorage.setItem('pbName',name)}catch(x){}
+  b.innerHTML='';
+  resolve({host:v==='host',name,code,gameMode:cfg.key});
+ };b.append(e)};
+ makeBtn('Create room','host');
+ makeBtn('Join room','join');
+ makeBtn('Back','back');
+})}
 function stop(text){$('btns').innerHTML='';menu(text,[{l:'Back to menu',v:1}]).then(()=>location.reload())}
-function online({host,name,code}){
- // Ensure no duplicate channel/session stays alive
+function online({host,name,code,gameMode='squad'}){
  if(netCleanup){try{netCleanup()}catch(e){console.warn('[MULTIPLAYER] Prior cleanup warning:',e)}}
+ const modeCfg=MODES[gameMode]||MODES.squad;
+ const maxPlayers=modeCfg.maxPlayers;
  return new Promise(start=>{
   myName=name;
   disconnectTriggered=false;
   inbox={};waiting={};step=0;names=[];
-  let begun=false,closed=false,subscribed=false,checked=false,confirmed=false,hostId=null;
+  let begun=false,closed=false,subscribed=false,checked=false,confirmed=false,hostId=null,myReady=false;
   let subscribeTimer=null,discoveryTimer=null,joinTimer=null,hostInitTimer=null;
+  let lobbyState={gameMode:modeCfg.key,maxPlayers,players:[]};
   const joinedAt=Date.now();
-  const myId=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36);
+  const myId=getOrCreatePlayerId(code);
   const channelName='parkbrawl-'+code;
   let client=null,channel=null,peers=[];
 
@@ -326,7 +391,8 @@ function online({host,name,code}){
    const ch=channel;channel=null;
    if(ch&&activeChannel===ch)activeChannel=null;
    if(ch&&client){
-    console.info('[ROOM] Cleaning up channel:',{roomCode:code,channelName,playerId:myId});
+    callRoomRpc(client,'leave_game_room',{p_room_code:code,p_player_id:myId});
+    console.info('[ROOM] Cleaning up channel:',{roomCode:code,channelName,playerId:myId,gameMode:modeCfg.key});
     try{
      const res=client.removeChannel(ch);
      if(res&&typeof res.catch==='function')res.catch(err=>console.error('[SUPABASE] Channel removal failed:',err,{roomCode:code}));
@@ -337,14 +403,14 @@ function online({host,name,code}){
   addEventListener('beforeunload',onUnload);
 
   const fail=(msg,err)=>{
-   if(err)console.error('[ROOM] Room error:',err,{roomCode:code,role:host?'host':'guest',playerId:myId});
+   if(err)console.error('[ROOM] Room error:',err,{roomCode:code,role:host?'host':'guest',gameMode:modeCfg.key,playerId:myId});
    cleanup();
    if(!begun)stop(msg||'Could not connect to Supabase. Check your internet.');
   };
   const open=()=>{$('chat').hidden=false};
 
-  console.info(host?'[ROOM] Creating room:':'[ROOM] Attempting to join:',code,{playerName:myName,playerId:myId,channelName});
-  $('msg').textContent=host?'Creating room…':'Joining room…';
+  console.info(host?'[ROOM] Creating room:':'[ROOM] Attempting to join:',code,{playerName:myName,playerId:myId,gameMode:modeCfg.key,maxPlayers,channelName});
+  $('msg').textContent=host?`Creating ${modeCfg.label} room…`:`Joining ${modeCfg.label} room…`;
 
   try{client=getSupabaseClient()}
   catch(err){return fail('Supabase client could not initialize. Check your internet connection and reload.',err)}
@@ -354,6 +420,28 @@ function online({host,name,code}){
    try{client.removeChannel(activeChannel)}catch(e){console.warn('[SUPABASE] Stale channel removal warning:',e)}
    activeChannel=null;
   }
+
+  // Build seat layout for shared 2v2 engine: DUO maps to [0, 2] (1v1 with CPU partners); SQUAD maps to [0..N-1]
+  const computeBattleSetup=()=>{
+   const seed=Math.random()*1e9|0;
+   if(modeCfg.key==='duo'){
+    const seats=[{id:myId,seat:0}];
+    if(peers[0])seats.push({id:peers[0].id,seat:2});
+    const h=seats.map(s=>s.seat);
+    const seatNames=['','','',''];
+    seatNames[0]=myName;
+    if(peers[0])seatNames[2]=peers[0].name;
+    return{seed,h,seats,names:seatNames,gameMode:'duo'};
+   }
+   const allPlayers=[{id:myId,name:myName},...peers.map(p=>({id:p.id,name:p.name}))];
+   const h=allPlayers.map((_,j)=>j);
+   const seats=allPlayers.map((p,j)=>({id:p.id,seat:j}));
+   const seatNames=allPlayers.map(p=>p.name);
+   return{seed,h,seats,names:seatNames,gameMode:'squad'};
+  };
+
+  const buildLobbyPlayers=()=>[{id:myId,name:myName,ready:myReady,host:true},...peers.map(p=>({id:p.id,name:p.name,ready:!!p.ready,host:false}))];
+  const formatPlayerList=list=>list.map(p=>`${p.name}${p.ready?' ✓':' …'}`).join(', ');
 
   channel=client.channel(channelName,{
    config:{
@@ -380,9 +468,9 @@ function online({host,name,code}){
 
   const trackPresence=async(isHost)=>{
    if(closed||!channel)return;
-   const payload={id:myId,host:!!isHost,name:myName,joinedAt};
+   const payload={id:myId,host:!!isHost,name:myName,gameMode:modeCfg.key,maxPlayers,ready:myReady,joinedAt};
    try{
-    console.info('[PRESENCE] Tracking player:',{roomCode:code,playerId:myId,name:myName,host:!!isHost});
+    console.info('[PRESENCE] Tracking player:',{roomCode:code,playerId:myId,name:myName,host:!!isHost,gameMode:modeCfg.key,maxPlayers});
     const status=await channel.track(payload);
     if(status!=='ok')console.error('[PRESENCE] Tracking failed:',{status,roomCode:code,playerId:myId});
    }catch(err){
@@ -404,63 +492,135 @@ function online({host,name,code}){
    return hosts.sort((a,b)=>(a.joinedAt||0)-(b.joinedAt||0)||String(a.id).localeCompare(String(b.id)))[0];
   };
 
+  const startBattleHost=()=>{
+   if(begun||closed||!peers.length)return;
+   begun=true;
+   const payload=computeBattleSetup();
+   names=payload.names;
+   callRoomRpc(client,'update_room_status',{p_room_code:code,p_host_id:myId,p_status:'playing'});
+   console.info('[BATTLE SYNC] Host initializing battle:',{roomCode:code,gameMode:payload.gameMode,seed:payload.seed,players:names,seats:payload.seats});
+   bcast({start:payload});
+   me=0;$('btns').innerHTML='';
+   start(payload);
+  };
+
+  const copyBtn=()=>{
+   const cb=document.createElement('button');
+   cb.textContent='Copy code';
+   cb.style.background='#536275';
+   cb.onclick=()=>{
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+     navigator.clipboard.writeText(code).then(()=>{cb.textContent='Copied!';setTimeout(()=>cb.textContent='Copy code',1500)}).catch(()=>addChat('','Room code: '+code));
+    }else addChat('','Room code: '+code);
+   };
+   return cb;
+  };
+
   const renderLobbyHost=()=>{
    if(begun||closed)return;
-   $('msg').textContent=`Room “${code}” (${names.length}/4): ${names.join(', ')}. Empty seats become CPU.`;
+   const list=buildLobbyPlayers();
+   const readyCount=list.filter(p=>p.ready).length;
+   const duoReady=modeCfg.key==='duo'&&list.length===2&&readyCount===2;
+   const squadReady=modeCfg.key==='squad'&&list.length>=2;
+   const canStart=modeCfg.key==='duo'?duoReady:squadReady;
+   const hint=modeCfg.key==='duo'?'Both players must mark Ready to start.':(list.length<4?'Empty seats become CPU.':'All seats filled!');
+   $('msg').textContent=`${modeCfg.label} “${code}” (${list.length}/${maxPlayers}, ${readyCount} ready): ${formatPlayerList(list)}. ${hint}`;
    const b=$('btns');b.innerHTML='';
+   const readyBtn=document.createElement('button');
+   readyBtn.textContent=myReady?'Ready ✓ (undo)':'Mark Ready';
+   readyBtn.style.background=myReady?'#2e7d32':'#3b5d8a';
+   readyBtn.onclick=()=>{
+    myReady=!myReady;
+    callRoomRpc(client,'set_player_ready',{p_room_code:code,p_player_id:myId,p_ready:myReady});
+    trackPresence(true);
+    updateHost();
+   };
    const startBtn=document.createElement('button');
    startBtn.textContent='Start battle';
-   startBtn.disabled=!peers.length;
-   startBtn.onclick=()=>{
-    if(begun||closed||!peers.length)return;
-    begun=true;
-    const seed=Math.random()*1e9|0,h=names.map((_,j)=>j),seats=[{id:myId,seat:0},...peers.map((p,j)=>({id:p.id,seat:j+1}))];
-    console.info('[BATTLE SYNC] Host initializing battle:',{roomCode:code,seed,players:names,seats});
-    bcast({start:{seed,h,seats,names}});
-    me=0;b.innerHTML='';
-    start({seed,h});
-   };
+   startBtn.disabled=!canStart;
+   startBtn.onclick=startBattleHost;
    const leaveBtn=document.createElement('button');
    leaveBtn.textContent='Leave room';
    leaveBtn.onclick=()=>{console.info('[ROOM] Host leaving room:',code);cleanup();location.reload()};
-   b.append(startBtn,leaveBtn);
+   b.append(readyBtn,startBtn,copyBtn(),leaveBtn);
+   // Auto-start when full capacity is reached and every player is ready
+   if(list.length===maxPlayers&&readyCount===maxPlayers&&!begun){
+    console.info('[ROOM] All players ready — starting battle automatically:',{roomCode:code,gameMode:modeCfg.key});
+    setTimeout(()=>{if(!begun&&!closed)startBattleHost()},400);
+   }
   };
+
   const renderLobbyGuest=()=>{
    if(begun||closed)return;
-   $('msg').textContent=`Room “${code}” (${names.length}/4): ${names.join(', ')}. Waiting for the host to start…`;
+   const list=lobbyState.players||[];
+   const readyCount=list.filter(p=>p.ready).length;
+   $('msg').textContent=`${modeCfg.label} “${code}” (${list.length}/${maxPlayers}, ${readyCount} ready): ${formatPlayerList(list)}. Waiting for host…`;
    const b=$('btns');b.innerHTML='';
+   const readyBtn=document.createElement('button');
+   readyBtn.textContent=myReady?'Ready ✓ (undo)':'Mark Ready';
+   readyBtn.style.background=myReady?'#2e7d32':'#3b5d8a';
+   readyBtn.onclick=()=>{
+    myReady=!myReady;
+    callRoomRpc(client,'set_player_ready',{p_room_code:code,p_player_id:myId,p_ready:myReady});
+    bcast({ready:{from:myId,ready:myReady}});
+    trackPresence(false);
+    renderLobbyGuest();
+   };
    const leaveBtn=document.createElement('button');
    leaveBtn.textContent='Leave room';
    leaveBtn.onclick=()=>{console.info('[ROOM] Guest leaving room:',code);cleanup();location.reload()};
-   b.append(leaveBtn);
+   b.append(readyBtn,copyBtn(),leaveBtn);
   };
-  const updateHost=()=>{bcast({lobby:names});renderLobbyHost()};
 
-  const finalizeHost=()=>{
+  const updateHost=()=>{
+   const players=buildLobbyPlayers();
+   names=players.map(p=>p.name);
+   lobbyState={gameMode:modeCfg.key,maxPlayers,players};
+   bcast({lobby:names,lobbyState});
+   renderLobbyHost();
+  };
+
+  const finalizeHost=async()=>{
    if(closed||checked)return;
    if(hostInitTimer){clearTimeout(hostInitTimer);hostInitTimer=null}
    const otherHosts=scanHosts(channel.presenceState());
    if(otherHosts.length){
     console.error('[ROOM] Room creation rejected (name already taken):',{roomCode:code,existingHosts:otherHosts.map(h=>h.id)});
-    return fail('That room name is already taken. Pick another.');
+    return fail('That room code is already taken. Pick another.');
    }
    checked=true;
+   const dbRes=await callRoomRpc(client,'create_game_room',{p_room_code:code,p_host_id:myId,p_host_name:myName,p_game_mode:modeCfg.key});
+   if(dbRes&&!dbRes.skipped&&dbRes.ok===false){
+    return fail(dbRes.message||'Could not create room on server.',dbRes);
+   }
    names=[myName];
-   trackPresence(true);
+   await trackPresence(true);
    open();
-   addChat('','Room created. Tell your friends the room name: '+code);
-   console.info('[ROOM] Host lobby ready:',{roomCode:code,hostId:myId});
+   addChat('',`${modeCfg.label} room created. Share code: ${code}`);
+   console.info('[ROOM] Host lobby ready:',{roomCode:code,hostId:myId,gameMode:modeCfg.key,maxPlayers});
    renderLobbyHost();
   };
 
-  const sendJoinRequest=foundHost=>{
+  const sendJoinRequest=async foundHost=>{
    if(closed||checked||!foundHost)return;
    checked=true;
    hostId=foundHost.id;
    if(discoveryTimer){clearTimeout(discoveryTimer);discoveryTimer=null}
-   console.info('[ROOM] Host detected; sending join request:',{roomCode:code,hostId,guestId:myId,guestName:myName});
+   // Client pre-check against host's advertised mode
+   if(foundHost.gameMode&&foundHost.gameMode!==modeCfg.key){
+    const msg=`Room “${code}” is a ${String(foundHost.gameMode).toUpperCase()} room, not ${modeCfg.label}.`;
+    console.error('[ROOM] Mode mismatch rejected:',{roomCode:code,expected:modeCfg.key,actual:foundHost.gameMode});
+    return fail(msg);
+   }
+   // Server-side atomic capacity + mode + waiting-status check (when SQL schema is deployed)
+   const dbRes=await callRoomRpc(client,'join_game_room',{p_room_code:code,p_player_id:myId,p_player_name:myName,p_game_mode:modeCfg.key});
+   if(dbRes&&!dbRes.skipped&&dbRes.ok===false){
+    console.error('[ROOM] Server rejected join:',dbRes,{roomCode:code,gameMode:modeCfg.key});
+    return fail(dbRes.message||'Unable to join room.',dbRes);
+   }
+   console.info('[ROOM] Host detected; sending join request:',{roomCode:code,hostId,guestId:myId,guestName:myName,gameMode:modeCfg.key});
    $('msg').textContent='Host found. Joining room…';
-   bcast({join:myName,from:myId});
+   bcast({join:myName,from:myId,gameMode:modeCfg.key});
    joinTimer=setTimeout(()=>{
     if(!confirmed&&!closed){
      const err=new Error('Host did not respond to join request within '+JOIN_CONFIRM_TIMEOUT_MS+'ms');
@@ -476,7 +636,7 @@ function online({host,name,code}){
    if(joinTimer){clearTimeout(joinTimer);joinTimer=null}
    open();
    trackPresence(false);
-   console.info('[ROOM] Guest joined room:',{roomCode:code,hostId,guestId:myId,assignedName:myName});
+   console.info('[ROOM] Guest joined room:',{roomCode:code,hostId,guestId:myId,assignedName:myName,gameMode:modeCfg.key});
   };
 
   const handlePresenceLeave=(key,leftPresences)=>{
@@ -491,8 +651,8 @@ function online({host,name,code}){
      if(j<0)return;
      const who=peers[j].name;
      if(begun)return lost(who+' disconnected. Reload the page to start again.');
+     callRoomRpc(client,'leave_game_room',{p_room_code:code,p_player_id:lid});
      peers.splice(j,1);
-     names=[myName,...peers.map(p=>p.name)];
      const t=who+' left';
      addChat('',t);
      bcast({chat:{n:'',t}});
@@ -509,8 +669,7 @@ function online({host,name,code}){
    .on('presence',{event:'sync'},()=>{
     if(closed)return;
     const state=channel.presenceState();
-    const count=Object.keys(state||{}).length;
-    console.info('[PRESENCE] Sync:',{roomCode:code,presentCount:count,role:host?'host':'guest'});
+    console.info('[PRESENCE] Sync:',{roomCode:code,presentCount:Object.keys(state||{}).length,role:host?'host':'guest'});
     if(!subscribed)return;
     if(host){
      if(!checked)finalizeHost();
@@ -519,7 +678,7 @@ function online({host,name,code}){
       const primary=pickPrimaryHost([...otherHosts,{id:myId,joinedAt}]);
       if(primary&&primary.id!==myId){
        console.error('[ROOM] Host collision detected; yielding:',{roomCode:code,winner:primary.id,myId});
-       fail('That room name is already taken. Pick another.');
+       fail('That room code is already taken. Pick another.');
       }
      }
     }else if(!checked){
@@ -547,44 +706,67 @@ function online({host,name,code}){
     console.info('[BROADCAST] Received:',{roomCode:code,keys:Object.keys(x),from:x.from||null});
     if(host){
      if(x.join!==undefined&&x.from){
-      if(peers.some(p=>p.id===x.from)||x.from===myId)return;
-      if(begun||peers.length>=3){
-       console.warn('[ROOM] Full room rejection:',{roomCode:code,from:x.from,begun,peerCount:peers.length});
-       bcast({to:x.from,full:1});
+      if(x.from===myId)return;
+      if(x.gameMode&&x.gameMode!==modeCfg.key){
+       console.warn('[ROOM] Incompatible mode rejection:',{roomCode:code,from:x.from,expected:modeCfg.key,got:x.gameMode});
+       bcast({to:x.from,modeMismatch:modeCfg.key});
+       return;
+      }
+      // Idempotent reconnect if peer already registered
+      const existing=peers.find(p=>p.id===x.from);
+      if(existing){
+       bcast({to:x.from,you:existing.name});
+       updateHost();
+       return;
+      }
+      if(begun||peers.length>=maxPlayers-1){
+       console.warn('[ROOM] Full room rejection:',{roomCode:code,from:x.from,begun,peerCount:peers.length,maxPlayers});
+       bcast({to:x.from,full:1,maxPlayers,gameMode:modeCfg.key});
        return;
       }
       const base=clean(x.join)||'Player';let who=base;
       for(let k=2;names.includes(who);k++)who=base.slice(0,13)+' '+k;
-      peers.push({id:x.from,name:who});
-      names=[myName,...peers.map(p=>p.name)];
-      console.info('[ROOM] Accepted guest:',{roomCode:code,guestId:x.from,assignedName:who,totalPlayers:names.length});
+      peers.push({id:x.from,name:who,ready:false});
+      console.info('[ROOM] Accepted guest:',{roomCode:code,guestId:x.from,assignedName:who,totalPlayers:peers.length+1,maxPlayers,gameMode:modeCfg.key});
       bcast({to:x.from,you:who});
       const t=who+' joined';addChat('',t);bcast({chat:{n:'',t}});
       updateHost();
       return;
      }
+     if(x.ready&&x.ready.from){
+      const p=peers.find(q=>q.id===x.ready.from);
+      if(p){p.ready=!!x.ready.ready;updateHost()}
+      return;
+     }
      if(x.chat){addChat(clean(x.chat.n),x.chat.t);return}
      if(x.k!==undefined)deliver(x.k,x.v);
     }else{
-     if(x.full){
-      console.warn('[ROOM] Rejected — room full or battle started:',{roomCode:code,guestId:myId});
+     if(x.modeMismatch){
+      console.warn('[ROOM] Rejected — incompatible mode:',{roomCode:code,actualMode:x.modeMismatch});
       cleanup();
-      return stop('That room is full or the battle has already started.');
+      return stop(`Room “${code}” is a ${String(x.modeMismatch).toUpperCase()} room. Choose the matching mode to join.`);
+     }
+     if(x.full){
+      console.warn('[ROOM] Rejected — room full or battle started:',{roomCode:code,guestId:myId,maxPlayers:x.maxPlayers});
+      cleanup();
+      return stop(`That ${modeCfg.label} room is full or the battle has already started.`);
      }
      if(x.you){
       myName=clean(x.you)||myName;
       confirmGuestPresence();
      }else if(x.chat){
       addChat(clean(x.chat.n),x.chat.t);
-     }else if(x.lobby){
+     }else if(x.lobby||x.lobbyState){
       confirmGuestPresence();
-      names=x.lobby.map(v=>clean(v));
+      if(x.lobbyState)lobbyState=x.lobbyState;
+      names=(x.lobby||[]).map(v=>clean(v));
+      if(!lobbyState.players||!lobbyState.players.length)lobbyState={gameMode:modeCfg.key,maxPlayers,players:names.map(n=>({name:n,ready:false}))};
       renderLobbyGuest();
      }else if(x.start){
       const seatObj=(x.start.seats||[]).find(s=>s.id===myId);
       if(!seatObj){console.error('[BATTLE SYNC] Start message missing seat for this player:',{roomCode:code,myId,seats:x.start.seats});return}
       begun=true;me=seatObj.seat;names=(x.start.names||[]).map(v=>clean(v));
-      console.info('[BATTLE SYNC] Battle start received:',{roomCode:code,seed:x.start.seed,seat:me,players:names});
+      console.info('[BATTLE SYNC] Battle start received:',{roomCode:code,gameMode:x.start.gameMode,seed:x.start.seed,seat:me,players:names});
       $('btns').innerHTML='';
       start(x.start);
      }else if(x.k!==undefined){
@@ -608,12 +790,11 @@ function online({host,name,code}){
     if(subscribeTimer){clearTimeout(subscribeTimer);subscribeTimer=null}
     subscribed=true;
     netReady=true;
-    console.info('[MULTIPLAYER] Connection established',{roomCode:code,role:host?'host':'guest',playerId:myId});
+    console.info('[MULTIPLAYER] Connection established',{roomCode:code,role:host?'host':'guest',gameMode:modeCfg.key,maxPlayers,playerId:myId});
     if(host){
-     // Allow initial presence_state sync a brief moment to arrive before finalizing host claim
      hostInitTimer=setTimeout(()=>{if(!checked&&!closed)finalizeHost()},800);
     }else{
-     $('msg').textContent='Looking for room “'+code+'”…';
+     $('msg').textContent=`Looking for ${modeCfg.label} room “${code}”…`;
      const foundNow=pickPrimaryHost(scanHosts(channel.presenceState()));
      if(foundNow)sendJoinRequest(foundNow);
      else{
@@ -621,7 +802,7 @@ function online({host,name,code}){
        if(!checked&&!closed){
         const derr=new Error('No host detected in room within '+HOST_DISCOVERY_TIMEOUT_MS+'ms');
         console.error('[ROOM] Room not found:',derr,{roomCode:code,channelName});
-        fail('No room with that name. Check the spelling and make sure the host has created it.',derr);
+        fail('No room with that code. Check the spelling and make sure the host has created it.',derr);
        }
       },HOST_DISCOVERY_TIMEOUT_MS);
      }
