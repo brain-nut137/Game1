@@ -713,15 +713,15 @@ function chatSetOpen(open){
  chatAdd({sys:true,text:'Battle chat ready. Say hi or tap a quick emote!',t:Date.now()},true);
 })();
 
-function online(isHost){return new Promise(async start=>{const fail=e=>{$('btns').innerHTML='';$('msg').textContent='Could not connect ('+e.type+'). Reload and try again.';chatSys('Connection error: '+e.type)};
+function online(isHost,size){return new Promise(async start=>{const fail=e=>{$('btns').innerHTML='';$('msg').textContent='Could not connect ('+e.type+'). Reload and try again.';chatSys('Connection error: '+e.type)};
  if(isHost){const code=Math.random().toString(36).slice(2,7).toUpperCase(),peer=new Peer('gogo1v1-'+code);let begun=false;peer.on('error',fail);
-  const lobby=()=>menu(`Room code: ${code}. Players joined: ${conns.length+1} of 2.`,[{l:'Start battle',v:1,off:!conns.length}]).then(()=>{begun=true;const seed=Math.random()*1e9|0,h=[0,2];conns.forEach((c,j)=>c.send({start:{seed,h,seat:2}}));me=0;chatSys('Battle started!');start({seed,h})});
+  const lobby=()=>menu(`Room code: ${code}. Players joined: ${conns.length+1} of ${size}.${size>2?' Empty seats become CPU.':''}`,[{l:'Start battle',v:1,off:!conns.length}]).then(()=>{begun=true;const seed=Math.random()*1e9|0,all=size>2?[0,1,2,3]:[0,2],h=all.slice(0,conns.length+1);conns.forEach((c,j)=>c.send({start:{seed,h,all,seat:h[j+1]}}));me=0;chatSys('Battle started!');start({seed,h,all})});
   peer.on('open',()=>{lobby();chatSys('Room '+code+' created. Share the code to chat & battle!')});
-  peer.on('connection',c=>{c.on('open',()=>{if(begun||conns.length>=1)return c.close();conns.push(c);chatDotUpdate();chatSys('Opponent joined the room!');c.on('data',x=>{if(x&&x.chat){chatAdd(x.chat);conns.forEach(o=>o!==c&&o.send(x))}else{deliver(x.k,x.v);conns.forEach(o=>o!==c&&o.send(x))}});c.on('close',lost);lobby()})})}
+  peer.on('connection',c=>{c.on('open',()=>{if(begun||conns.length>=size-1)return c.close();conns.push(c);chatDotUpdate();chatSys('Opponent joined the room!');c.on('data',x=>{if(x&&x.chat){chatAdd(x.chat);conns.forEach(o=>o!==c&&o.send(x))}else{deliver(x.k,x.v);conns.forEach(o=>o!==c&&o.send(x))}});c.on('close',lost);lobby()})})}
  else{const code=await ask('Type your friend’s room code'),peer=new Peer();peer.on('error',fail);$('msg').textContent='Connecting…';
-  peer.on('open',()=>{const c=peer.connect('gogo1v1-'+code,{reliable:true});conns=[c];c.on('open',()=>{$('msg').textContent='Joined. Waiting for the host to start…';chatDotUpdate();chatSys('Connected to room '+code+'!')});c.on('close',lost);c.on('data',x=>{if(x&&x.chat)chatAdd(x.chat);else if(x&&x.start){me=x.start.seat;chatSys('Battle started!');start(x.start)}else deliver(x.k,x.v)})})}})}const ALL=[0,2],P=i=>team[i][act[i]],human=i=>humans.includes(i),nm=i=>'Player '+(i/2+1)+(side(i)?' (Fire)':' (Hell)'),
+  peer.on('open',()=>{const c=peer.connect('gogo1v1-'+code,{reliable:true});conns=[c];c.on('open',()=>{$('msg').textContent='Joined. Waiting for the host to start…';chatDotUpdate();chatSys('Connected to room '+code+'!')});c.on('close',lost);c.on('data',x=>{if(x&&x.chat)chatAdd(x.chat);else if(x&&x.start){me=x.start.seat;chatSys('Battle started!');start(x.start)}else deliver(x.k,x.v)})})}})}const ALL=[0,2],P=i=>team[i][act[i]],human=i=>humans.includes(i),nm=i=>(humans.includes(i)?'Player ':'CPU ')+(ALL.length>2?i+1:i/2+1)+(side(i)?' (Fire)':' (Hell)'),
 alive=i=>team[i].some(c=>c.hp>0),foes=i=>ALL.filter(j=>side(j)!=side(i)&&P(j).hp>0);
-function hud(){ALL.forEach(i=>{const c=P(i),f=c.hp/c.max,h=$('h'+i);h.hidden=false;h.innerHTML=`<b>P${i/2+1} ${c.mega?'Mega ':''}${c.d.legend?'★ ':''}${c.d.n}</b> ${ty(c.d)}${c.st?' ('+c.st+')':''}<div class="bar"><i style="width:${f*100}%;background:${f>.5?'#35b86b':f>.2?'#e8a91c':'#d8414f'}"></i></div>${Math.ceil(c.hp)}/${c.max} ${team[i].map(x=>x.hp>0?'●':'○').join('')}`})}
+function hud(){ALL.forEach(i=>{const c=P(i),f=c.hp/c.max,h=$('h'+i);h.hidden=false;h.innerHTML=`<b>P${ALL.length>2?i+1:i/2+1} ${c.mega?'Mega ':''}${c.d.legend?'★ ':''}${c.d.n}</b> ${ty(c.d)}${c.st?' ('+c.st+')':''}<div class="bar"><i style="width:${f*100}%;background:${f>.5?'#35b86b':f>.2?'#e8a91c':'#d8414f'}"></i></div>${Math.ceil(c.hp)}/${c.max} ${team[i].map(x=>x.hp>0?'●':'○').join('')}`})}
 async function say(t,ms=1000){$('msg').textContent=t;await wait(ms)}
 function menu(title,opts){return new Promise(r=>{$('msg').textContent=title;const b=$('btns');b.innerHTML='';opts.forEach(o=>{const e=document.createElement('button');e.innerHTML=o.l;e.disabled=!!o.off;if(o.c)e.style.background=o.c;e.onclick=()=>{b.innerHTML='';r(o.v)};b.append(e)})})}
 function aura(g,col,r){const mm=mat(col,{emissive:lin(col),emissiveIntensity:.9});
@@ -785,38 +785,71 @@ async function evolve(i){
  if(typeof chatSys==='function')chatSys(`★ ${c.d.n} mega evolved!`);
  await say(`Mega ${c.d.n}! All stats rose.`);
 }
-async function summon(i){slot[i].clear();const g=form(P(i));if(g.userData.gear)g.userData.gear.rotation.y=-slot[i].rotation.y;if(g.userData.card){g.userData.card.rotation.y=-slot[i].rotation.y;if(g.userData.face&&!side(i))g.userData.card.scale.x=-1}const k=g.userData.k;g.scale.setScalar(.01);slot[i].add(g);hud();spark(mid(i),COL[P(i).d.t],40,6);await tween(500,p=>g.scale.setScalar(Math.max(.01,k*(1+Math.sin(p*Math.PI)*.25-(1-p)))))}
+async function summon(i){slot[i].clear();const g=form(P(i));if(ALL.length>2)g.userData.k*=.82;if(g.userData.gear)g.userData.gear.rotation.y=-slot[i].rotation.y;if(g.userData.card){g.userData.card.rotation.y=-slot[i].rotation.y;if(g.userData.face&&!side(i))g.userData.card.scale.x=-1}const k=g.userData.k;g.scale.setScalar(.01);slot[i].add(g);hud();spark(mid(i),COL[P(i).d.t],40,6);await tween(500,p=>g.scale.setScalar(Math.max(.01,k*(1+Math.sin(p*Math.PI)*.25-(1-p)))))}
 const bench=i=>team[i].map((c,k)=>({l:`${c.d.n}<small>${ty(c.d)}, ${Math.ceil(c.hp)}/${c.max} HP</small>`,v:k,off:c.hp<=0||k==act[i],c:'#3b5d8a'}));
 const eff=(m,d)=>[d.d.t,d.d.t2].reduce((v,t)=>v*(STRONG[m.t].includes(t)?2:WEAK[m.t].includes(t)?.5:1),1);
 function damage(a,d,m){const ph=m.k=='p',A=a.s[ph?0:2]*a.boost,D=d.s[ph?1:3],e=eff(m,d),crit=rand()<.07;
  let v=(22*m.p*A/D/50+2)*(m.t==a.d.t||m.t==a.d.t2?1.5:1)*e*(crit?1.5:1)*(.85+rand()*.15)*1.3;if(ph&&a.st=='burned')v*=.6;return{v:Math.round(v),eff:e,crit}}
 async function choose(i){const c=P(i);
- if(!human(i)){let best,top=-1;c.mv.filter(m=>m.left).forEach(m=>foes(i).forEach(t=>{const v=(m.k=='h'?(c.hp<c.max*.35?150:0):m.k=='b'?30:m.p*m.a/100*eff(m,P(t))*(m.t==c.d.t||m.t==c.d.t2?1.5:1))*(.7+rand()*.6);if(v>top){top=v;best={m,t}}}));return{...(best||{m:M.Headbutt,t:foes(i)[0]}),mega:!used[i]}}
+ if(!human(i)){let best,top=-1;c.mv.filter(m=>m.left).forEach(m=>foes(i).forEach(t=>{const v=(m.k=='h'?(c.hp<c.max*.35?150:0):m.k=='b'?30:m.p*m.a/100*eff(m,P(t))*(m.t==c.d.t||m.t==c.d.t2?1.5:1))*(.7+rand()*.6);if(v>top){top=v;best={m,t}}}));return{...(best||{m:M.Headbutt,t:foes(i)[0]}),mega:!used[i],z:side(i)==1&&!zused[i]}}
  if(me===null&&humans.length>1)await menu(`Pass the phone to ${nm(i)}. No peeking!`,[{l:'I’m ready',v:1}]);
- let mega=false;for(;;){const o=c.mv.map(m=>({l:`${m.n}<small>${m.t}, ${m.k=='h'?'heal half':m.k=='b'?'attack up':'power '+m.p+', '+m.a+'%'}, PP ${m.left}</small>`,v:m,off:!m.left,c:'#'+new THREE.Color(COL[m.t]).multiplyScalar(.5).getHexString()}));
+ let mega=false,z=false;const canZ=side(i)==1&&!zused[i];for(;;){const o=c.mv.map(m=>({l:`${m.n}<small>${m.t}, ${m.k=='h'?'heal half':m.k=='b'?'attack up':'power '+m.p+', '+m.a+'%'}, PP ${m.left}</small>`,v:m,off:!m.left,c:'#'+new THREE.Color(COL[m.t]).multiplyScalar(.5).getHexString()}));
   if(c.mv.every(m=>!m.left))o.push({l:'Headbutt',v:M.Headbutt});o.push({l:'Switch creature',v:'sw'});if(!used[i])o.push({l:mega?'Mega evolve: on ✓':'Mega evolve<small>once per battle, then pick a move</small>',v:'mega',c:'#8b2f7c'});
+  if(canZ)o.push({l:z?'Z-Move: on ✓':'Z-Move<small>once per battle, then pick an attack</small>',v:'z',c:'#8a6508'});
   const m=await menu(`${nm(i)}: ${c.d.n}. Atk ${c.s[0]}, Def ${c.s[1]}, SpA ${c.s[2]}, SpD ${c.s[3]}, Spe ${c.s[4]}`,o);
   if(m=='mega'){mega=!mega;continue}
+  if(m=='z'){z=!z;continue}
   if(m=='sw'){const k=await menu('Switch to whom?',[...bench(i),{l:'Back',v:-1}]);if(k>=0)return{sw:k};continue}
-  if(m.k=='h'||m.k=='b')return{m,t:i,mega};
-  if(foes(i).length==1)return{m,t:foes(i)[0],mega};const t=await menu(`${m.n}: hit which opponent?`,[...foes(i).map(j=>({l:`${P(j).d.n}<small>P${j/2+1}, ${ty(P(j).d)}, ${Math.ceil(P(j).hp)} HP</small>`,v:j,c:'#8a333d'})),{l:'Back',v:-1}]);if(t>=0)return{m,t,mega}}}
-async function use(i,{m,t}){const a=P(i),self=m.k=='h'||m.k=='b';if(a.hp<=0)return;if(!self&&P(t).hp<=0)t=foes(i)[0];if(t===undefined)return;const d=P(t);
+  if(m.k=='h'||m.k=='b')return{m,t:i,mega,z};
+  if(foes(i).length==1)return{m,t:foes(i)[0],mega,z};const t=await menu(`${m.n}: hit which opponent?`,[...foes(i).map(j=>({l:`${P(j).d.n}<small>P${j/2+1}, ${ty(P(j).d)}, ${Math.ceil(P(j).hp)} HP</small>`,v:j,c:'#8a333d'})),{l:'Back',v:-1}]);if(t>=0)return{m,t,mega,z}}}
+async function use(i,{m,t,z}){const a=P(i),self=m.k=='h'||m.k=='b';if(a.hp<=0)return;if(!self&&P(t).hp<=0)t=foes(i)[0];if(t===undefined)return;const d=P(t);
  if(a.st=='stunned'){a.st=null;hud();return say(a.d.n+' is stunned and can’t move!')}
- if(m.left)m.left--;await say(`${a.d.n} used ${m.n}!`,350);
- if(rand()*100>m.a)return say('It missed!');
- await animate(i,m,t);
+ const Z=z&&!self&&side(i)==1&&!zused[i];if(m.left)m.left--;
+ if(Z){zused[i]=true;await say(`${a.d.n} unleashes its Z-Move!`,200);for(let n=0;n<10;n++){spark(mid(i),n%2?0xffd23a:0xffffff,30,6);shake=.25;await wait(110)}}
+ await say(`${a.d.n} used ${Z?'Z-':''}${m.n}!`,350);
+ if(!Z&&rand()*100>m.a)return say('It missed!');
+ await animate(i,m,t);if(Z){for(let n=0;n<5;n++){spark(mid(t),n%2?0xffd23a:COL[m.t],60,9);shake=.6;await wait(120)}}
  if(m.k=='h'){a.hp=Math.min(a.max,a.hp+a.max/2);hud();return say(a.d.n+' recovered health.')}
  if(m.k=='b'){a.boost=Math.min(2,a.boost+.35);return say(a.d.n+'’s attack rose!')}
- const r=damage(a,d,m);d.hp=Math.max(0,d.hp-r.v);hud();$('pop').textContent='−'+r.v;setTimeout(()=>$('pop').textContent='',900);
+ const r=damage(a,d,m);if(Z)r.v=Math.round(r.v*1.8);d.hp=Math.max(0,d.hp-r.v);hud();$('pop').textContent='−'+r.v;setTimeout(()=>$('pop').textContent='',900);
  await say([r.crit?'Critical hit!':'',r.eff>1?'Super effective!':r.eff<1?'Not very effective.':''].join(' ').trim()||`${r.v} damage.`);
  if(d.hp>0&&m.e&&!d.st&&rand()<.25){d.st=m.e=='burn'?'burned':'stunned';hud();await say(`${d.d.n} is ${d.st}!`)}
  await faint(t)}
 async function faint(i){const c=P(i),g=slot[i].children[0];if(c.hp>0||!g)return;await say(c.d.n+' fainted!',200);await tween(700,p=>{g.rotation.x=p*1.5;g.scale.setScalar(g.userData.k*(1-p*.99))});slot[i].clear()}
+
+const THUMB={};let tr;
+function thumb(d){if(d.shape=='art')return ART[d.n][0];if(THUMB[d.n])return THUMB[d.n];
+ if(!tr){const r=new THREE.WebGLRenderer({alpha:true,antialias:true,preserveDrawingBuffer:true});r.setSize(200,200);r.outputEncoding=THREE.sRGBEncoding;const sc=new THREE.Scene(),c=new THREE.PerspectiveCamera(35,1,.1,50),l=new THREE.DirectionalLight(0xffffff,.9);l.position.set(3,5,4);sc.add(new THREE.HemisphereLight(0xffffff,0x665544,.8),l);c.position.set(3.6,2.2,4.6);c.lookAt(0,1.1,0);tr={r,sc,c}}
+ const g=build(d);tr.sc.add(g);tr.r.render(tr.sc,tr.c);tr.sc.remove(g);return THUMB[d.n]=tr.r.domElement.toDataURL()}
+function dex(pick){return new Promise(done=>{const all=[...DEX,LEGEND].filter(d=>!pick||(!pick.taken.has(d.n)&&(d!=LEGEND||pick.legend))),team=[];
+ const el=(tag,css,html)=>{const e=document.createElement(tag);if(css)e.style.cssText=css;if(html)e.innerHTML=html;return e};
+ const box=el('div','position:fixed;inset:0;z-index:20;background:var(--card);color:var(--ink);display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top,0px) + 8px) 8px calc(env(safe-area-inset-bottom,0px) + 8px)');
+ const head=el('div','font-weight:800;margin-bottom:6px'),bar=el('div','display:flex;gap:6px;margin-bottom:6px'),find=el('input','flex:1;min-width:0;font:600 16px system-ui;padding:6px'),sel=el('select','font:600 14px system-ui'),list=el('div','flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:6px;align-content:start'),foot=el('div','display:flex;gap:6px;margin-top:6px'),info=el('div','position:absolute;inset:0;background:var(--card);overflow:auto;padding:14px;display:none');
+ find.placeholder='Search name';['All types',...Object.keys(COL)].forEach(t=>sel.add(new Option(t)));bar.append(find,sel);
+ const end=v=>{box.remove();done(v)},btn=(t,f,off)=>{const b=el('button','flex:1',t);b.disabled=!!off;b.onclick=f;return b};
+ function footer(){head.textContent=pick?pick.title:`Gogodex: ${all.length} gogomons`;foot.innerHTML='';
+  if(!pick)return foot.append(btn('Close',()=>end()));
+  foot.append(btn('Pick for me',()=>end(all[Math.random()*all.length|0].n)))}
+ function show(d){const names=['HP','Attack','Defense','Sp. Atk','Sp. Def','Speed'],types=Object.keys(COL),weak=types.filter(t=>eff({t},{d})>1),res=types.filter(t=>eff({t},{d})<1);
+  info.style.display='block';info.innerHTML=`<img src="${thumb(d)}" alt="${d.n}" style="display:block;margin:auto;max-width:100%;height:180px;object-fit:contain"><h2>${d.n}</h2><b>${ty(d)}</b>`+names.map((n,i)=>`<div style="display:flex;gap:8px;font-size:14px"><span style="width:64px">${n}</span><span style="width:30px">${d.s[i]}</span><span style="flex:1;align-self:center;height:8px;background:#8884"><i style="display:block;height:8px;width:${Math.min(100,d.s[i]/1.6)}%;background:#35b86b"></i></span></div>`).join('')+`<p><b>Moves:</b> ${d.m.map(n=>`${n} (${M[n].t})`).join(', ')}</p><p><b>Weak to:</b> ${weak.join(', ')||'none'}</p><p><b>Resists:</b> ${res.join(', ')||'none'}</p>`;
+  const row=el('div','display:flex;gap:6px');row.append(btn('Back',()=>info.style.display='none'));
+  if(pick)row.append(btn('Pick '+d.n,()=>end(d.n)));info.append(row)}
+ function draw(){list.innerHTML='';all.filter(d=>d.n.toLowerCase().includes(find.value.toLowerCase())&&(sel.selectedIndex==0||d.t==sel.value||d.t2==sel.value)).forEach(d=>{const on=team.includes(d.n),b=el('button',`background:${on?'#6b2fb5':'#8882'};color:${on?'#fff':'inherit'};min-width:0`,`<img src="${thumb(d)}" alt="" style="width:100%;height:70px;object-fit:contain">${on?'✓ ':''}${d.n}<small>${ty(d)}</small>`);b.onclick=()=>show(d);list.append(b)});footer()}
+ find.oninput=sel.onchange=draw;box.append(head,bar,list,foot,info);document.body.append(box);draw()})}
+let zused=[];
+async function buildTeams(){if(!await decide(0,()=>menu('How should teams be made?',[{l:'Draft<small>take turns, one pick each</small>',v:1},{l:'Random teams',v:0}])))return;
+ const taken=new Set();ALL.forEach(i=>team[i]=[]);
+ for(let r=0;r<6;r++)for(const i of ALL){if(r==5&&i==0){team[0].push(mk(LEGEND));continue}const free=DEX.filter(d=>!taken.has(d.n));let n;
+  if(human(i))n=await decide(i,()=>dex({title:`Round ${r+1} of 6: ${nm(i)} picks 1`,taken,legend:false}));else n=free[rand()*free.length|0].n;
+  const d=free.find(x=>x.n==n)||free[0];taken.add(d.n);team[i].push(mk(d));$('msg').textContent=`${nm(i)} picked ${d.n}`}}
 async function game(){
- const mode=await menu('Gogomon 1v1: Hell vs Fire',[...(window.Peer?[{l:'Create online room',v:'host',c:'#3b5d8a'},{l:'Join online room',v:'join',c:'#3b5d8a'}]:[]),{l:'2 players on this device',v:'local'}]);
- if(mode=='local')humans=[0,2];else{const g=await online(mode=='host');humans=g.h;rand=seeded(g.seed)}
+ let mode;for(;;){mode=await menu('Gogomon: Hell vs Fire',[...(window.Peer?[{l:'Create 1 v 1 online room',v:'host',c:'#3b5d8a'},{l:'Join online room',v:'join',c:'#3b5d8a'}]:[]),{l:'1 v 1 vs CPU',v:'cpu'},{l:'1 v 1: 2 players on this phone',v:'local'},{l:'2 v 2: 4 players on this phone',v:'local4'},...(window.Peer?[{l:'Create 2 v 2 online room',v:'host4',c:'#3b5d8a'}]:[]),{l:'Gogodex',v:'dex',c:'#8b2f7c'}]);if(mode!='dex')break;await dex()}
+ let seats=[0,2];
+ if(mode=='cpu')humans=[0];else if(mode=='local')humans=[0,2];else if(mode=='local4')humans=seats=[0,1,2,3];else{const g=await online(mode!='join',mode=='host4'?4:2);humans=g.h;seats=g.all;rand=seeded(g.seed)}
+ ALL.splice(0,ALL.length,...seats);(seats.length>2?[[-2.8,1],[-1.3,-1.5],[2.8,1],[1.3,-1.5]]:[[-2.3,.5],[-2,-1.3],[2.3,.5],[2,-1.3]]).forEach(([x,z],i)=>{POS[i][0]=x;POS[i][1]=z;slot[i].position.set(x,0,z)});
  const pool=[...DEX].map(d=>[rand(),d]).sort((a,b)=>a[0]-b[0]).map(a=>a[1]);
- const champ=['Revensteed',null,'Infernalynx',null].map(n=>pool.find(d=>d.n==n)),gogo=pool.filter(d=>d.shape=='art'&&!champ.includes(d)),rest=pool.filter(d=>d.shape!='art');team=[0,1,2,3].map(i=>{const mine=[champ[i],...gogo.filter((d,k)=>k%4==i)].filter(Boolean);return[...mine,...rest.splice(0,6-mine.length)].map(mk)});act=[0,0,0,0];used=[false,false,false,false];team[0][5]=mk(LEGEND);
+ const champ=['Revensteed',null,'Infernalynx',null].map(n=>pool.find(d=>d.n==n)),gogo=pool.filter(d=>d.shape=='art'&&!champ.includes(d)),rest=pool.filter(d=>d.shape!='art');team=[[],[],[],[]];ALL.forEach((i,j)=>{const mine=[champ[i],...gogo.filter((d,k)=>k%ALL.length==j)].filter(Boolean).slice(0,6);team[i]=[...mine,...rest.splice(0,6-mine.length)].map(mk)});act=[0,0,0,0];used=[false,false,false,false];zused=[false,false,false,false];team[0][5]=mk(LEGEND);
+ await buildTeams();
  for(const i of ALL){if(human(i))act[i]=await decide(i,()=>menu(`${nm(i)}: pick who goes first.`,team[i].map((c,k)=>({l:`${c.d.n}<small>${ty(c.d)}, HP ${c.max}, Spe ${c.s[4]}</small>`,v:k,c:'#3b5d8a'}))))}
  for(const i of ALL)await summon(i);
  for(;;){const ch=[];for(const i of ALL)if(alive(i)){const v=await decide(i,async()=>{const x=await choose(i);return{...x,m:x.m&&x.m.n}});ch[i]={...v,m:v.m&&(P(i).mv.find(y=>y.n==v.m)||M[v.m])}}
@@ -825,7 +858,7 @@ async function game(){
   for(const i of ids)if(ch[i].mega&&P(i).hp>0)await evolve(i);
   for(const i of ids.filter(i=>ch[i].m).sort((x,y)=>P(y).s[4]-P(x).s[4]||tie[x]-tie[y]))await use(i,ch[i]);
   for(const i of ALL){const c=P(i);if(c.hp>0&&c.st=='burned'){c.hp=Math.max(0,c.hp-Math.round(c.max/16));hud();spark(mid(i),COL.Fire,25,3);await say(c.d.n+' is hurt by its burn.');await faint(i)}}
-  const lost=[0,1].filter(s=>!alive(s*2));
+  const lost=[0,1].filter(s=>!alive(s*2)&&!alive(s*2+1));
   if(lost.length){await menu(lost.length>1?'It’s a draw!':`${lost[0]?'Hell':'Fire'} side wins!`,[{l:'Play again',v:1}]);if(me!==null)return location.reload();slot.forEach(s=>s.clear());ALL.forEach(i=>$('h'+i).hidden=true);return game()}
   for(const i of ALL)if(P(i).hp<=0&&alive(i)){act[i]=human(i)?await decide(i,()=>menu(`${nm(i)}, send out your next creature.`,bench(i).map(o=>({...o,off:team[i][o.v].hp<=0})))):team[i].findIndex(c=>c.hp>0);await summon(i)}}}
 
