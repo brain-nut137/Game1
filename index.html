@@ -113,6 +113,13 @@ canvas{position:absolute;inset:0}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;max-width:640px}
 button{font:600 15px 'Baloo 2',system-ui;color:#fff;background:var(--green);border:0;border-radius:10px;padding:8px;cursor:pointer;line-height:1.2}
 button small{display:block;opacity:.85}button:disabled{opacity:.4}
+#champShine{margin-bottom:10px;max-width:640px;display:flex;align-items:center;gap:12px;padding:12px;border-radius:14px;border:2px solid #ffd24a;color:#fff;background:linear-gradient(110deg,#2a1650 35%,#8a6410 50%,#2a1650 65%) 0 0/300% 100%;box-shadow:0 0 18px rgba(255,200,48,.65);animation:champShine 3.5s linear infinite}
+#champShine[hidden]{display:none}
+#champShine img{width:72px;height:72px;object-fit:contain;flex-shrink:0;filter:drop-shadow(0 0 8px #ffd24a)}
+#champShine div{min-width:0;overflow-wrap:anywhere}
+#champShine b{display:block;font-size:22px;color:#ffe082;text-shadow:0 0 10px #ffb800}
+@keyframes champShine{from{background-position:100% 0}to{background-position:0 0}}
+@media(prefers-reduced-motion:reduce){#champShine{animation:none}}
 </style></head><body>
 <div id="stage"><div id="fxFlash"></div><div class="hud" id="h0" hidden></div><div class="hud" id="h1" hidden></div><div class="hud" id="h2" hidden></div><div class="hud" id="h3" hidden></div><div id="pop"></div><div id="chatToast" aria-live="polite"></div><button id="idBadge" type="button" aria-label="Set Gaming ID">🆔 Set ID</button><button id="dexBadge" type="button" aria-label="Open Gogodex">📖 Gogodex</button><button id="chatToggle" type="button" aria-label="Open battle chat">💬 Chat <span id="chatBadge" hidden>0</span></button><div id="chatBox" hidden><div id="chatHead"><span><i id="chatDot"></i>Battle Chat</span><button id="chatClose" type="button" aria-label="Close chat">×</button></div><div id="chatLog" role="log" aria-live="polite"></div><div id="chatQuick"><button type="button" data-q="GG!">GG!</button><button type="button" data-q="Nice!">Nice!</button><button type="button" data-q="Whoa!">Whoa!</button><button type="button" data-q="Mega!">Mega!</button><button type="button" data-q="🔥">🔥</button><button type="button" data-q="⚡">⚡</button></div><form id="chatForm" autocomplete="off"><input id="chatInput" type="text" maxlength="160" placeholder="Type a message…"><button id="chatSend" type="submit">Send</button></form></div></div>
 <div id="idModal" hidden><form id="idCard" autocomplete="off"><h3>Gaming ID & Partner</h3><p>Pick your ID and bind one permanent Gogomon partner. Once locked, it stays with your ID in every fight.</p><div id="idSavedWrap" hidden><div style="font-size:11px;font-weight:700;opacity:.7;margin-bottom:4px">Saved IDs on this device</div><div class="idChips" id="idSavedChips"></div></div><input id="idInput" type="text" maxlength="24" placeholder="Enter your Gaming ID…"><div id="idPartnerArea"></div><div id="idErr"></div><div id="idRow"><button id="idPickBtn" type="button" style="background:#8b2f7c">Choose Partner</button><button id="idSave" type="submit">Save &amp; Lock</button><button id="idCancel" type="button" style="background:#5a6270">Cancel</button></div></form></div>
@@ -857,11 +864,11 @@ function chatSetOpen(open){
 
 function online(isHost,size){return new Promise(async start=>{$('btns').innerHTML='';$('msg').textContent='Connecting to the room server…';setTimeout(()=>{if($('msg').textContent.startsWith('Connecting to the room'))$('msg').textContent='The room server is not answering. Check your internet, try another network, then reload.'},15000);const fail=e=>{$('btns').innerHTML='';$('msg').textContent='Could not connect ('+e.type+'). Reload and try again.';chatSys('Connection error: '+e.type)};
  if(isHost){const code=Math.random().toString(36).slice(2,7).toUpperCase(),peer=new Peer('gogo1v1-'+code);let begun=false;peer.on('error',fail);
-  const lobby=()=>menu(`Room code: ${code}. Players joined: ${conns.length+1} of ${size}.${size>2?' Empty seats become CPU.':''}`,[{l:'Start battle',v:1,off:!conns.length||(size==3&&conns.length<2)}]).then(()=>{begun=true;const seed=Math.random()*1e9|0,all=size>2?[0,1,2,3]:[0,2],h=all.slice(0,conns.length+1);conns.forEach((c,j)=>c.send({start:{seed,h,all,seat:h[j+1]}}));me=0;chatSys('Battle started!');start({seed,h,all})});
+  const lobby=()=>menu(`Room code: ${code}. Players joined: ${conns.length+1} of ${size}.${size>2?' Empty seats become CPU.':''}`,[{l:'Start battle',v:1,off:!conns.length||(size==3&&conns.length<2)||conns.some(c=>!c.prof)}]).then(()=>{begun=true;const seed=Math.random()*1e9|0,all=size>2?[0,1,2,3]:[0,2],h=all.slice(0,conns.length+1);const sp=[null,null,null,null];sp[h[0]]=getProfile(myGamingId);conns.forEach((c,j)=>sp[h[j+1]]=c.prof);conns.forEach((c,j)=>c.send({start:{seed,h,all,sp,seat:h[j+1]}}));me=0;chatSys('Battle started!');start({seed,h,all,sp})});
   peer.on('open',()=>{lobby();chatSys('Room '+code+' created. Share the code to chat & battle!')});
-  peer.on('connection',c=>{c.on('open',()=>{if(begun||conns.length>=size-1)return c.close();conns.push(c);chatDotUpdate();chatSys('Opponent joined the room!');c.on('data',x=>{if(x&&x.chat){chatAdd(x.chat);conns.forEach(o=>o!==c&&o.send(x))}else{deliver(x.k,x.v);conns.forEach(o=>o!==c&&o.send(x))}});c.on('close',lost);lobby()})})}
+  peer.on('connection',c=>{c.on('open',()=>{if(begun||conns.length>=size-1)return c.close();conns.push(c);chatDotUpdate();chatSys('Opponent joined the room!');c.on('data',x=>{if(x&&x.hello){c.prof=x.hello;if(!begun)lobby()}else if(x&&x.chat){chatAdd(x.chat);conns.forEach(o=>o!==c&&o.send(x))}else{deliver(x.k,x.v);conns.forEach(o=>o!==c&&o.send(x))}});c.on('close',lost);lobby()})})}
  else{const code=await ask('Type your friend’s room code'),peer=new Peer();peer.on('error',fail);$('msg').textContent='Connecting…';
-  peer.on('open',()=>{const c=peer.connect('gogo1v1-'+code,{reliable:true});conns=[c];c.on('open',()=>{$('msg').textContent='Joined. Waiting for the host to start…';chatDotUpdate();chatSys('Connected to room '+code+'!')});c.on('close',lost);c.on('data',x=>{if(x&&x.chat)chatAdd(x.chat);else if(x&&x.start){me=x.start.seat;chatSys('Battle started!');start(x.start)}else deliver(x.k,x.v)})})}})}const ALL=[0,2],P=i=>team[i][act[i]],human=i=>humans.includes(i),nm=i=>(humans.includes(i)&&seatProfiles[i]&&seatProfiles[i].name?seatProfiles[i].name:(humans.includes(i)?'Player ':'CPU ')+(ALL.length>2?i+1:i/2+1))+(side(i)?' (Fire)':' (Hell)'),
+  peer.on('open',()=>{const c=peer.connect('gogo1v1-'+code,{reliable:true});conns=[c];c.on('open',()=>{c.send({hello:getProfile(myGamingId)});$('msg').textContent='Joined. Waiting for the host to start…';chatDotUpdate();chatSys('Connected to room '+code+'!')});c.on('close',lost);c.on('data',x=>{if(x&&x.chat)chatAdd(x.chat);else if(x&&x.start){me=x.start.seat;chatSys('Battle started!');start(x.start)}else deliver(x.k,x.v)})})}})}const ALL=[0,2],P=i=>team[i][act[i]],human=i=>humans.includes(i),nm=i=>(humans.includes(i)&&seatProfiles[i]&&seatProfiles[i].name?seatProfiles[i].name:(humans.includes(i)?'Player ':'CPU ')+(ALL.length>2?i+1:i/2+1))+(side(i)?' (Fire)':' (Hell)'),
 alive=i=>team[i].some(c=>c.hp>0),foes=i=>ALL.filter(j=>side(j)!=side(i)&&P(j).hp>0);
 function hud(){ALL.forEach(i=>{const c=P(i),f=c.hp/c.max,h=$('h'+i);h.hidden=false;h.innerHTML=`<b>P${ALL.length>2?i+1:i/2+1} ${c.mega?'Mega ':''}${c.d.legend?'★ ':''}${c.d.n}</b> ${ty(c.d)}${c.st?' ('+c.st+')':''}<div class="bar"><i style="width:${f*100}%;background:${f>.5?'#35b86b':f>.2?'#e8a91c':'#d8414f'}"></i></div>${Math.ceil(c.hp)}/${c.max} ${team[i].map(x=>x.hp>0?'●':'○').join('')}`})}
 async function say(t,ms=1000){$('msg').textContent=t;await wait(ms)}
@@ -1234,7 +1241,7 @@ async function game(){
    if(mm==='back')continue;
    const g=await online(mm!=='join',mm==='host4'?4:mm==='host3'?3:2);
    humans=g.h;seats=g.all;rand=seeded(g.seed);
-   if(me!==null)seatProfiles[me]=pr;
+   seatProfiles=g.sp;
    break;
   }
  }
@@ -1287,7 +1294,11 @@ const rec=n=>S.records[n]||(S.records[n]={w:0,l:0,titles:0,defences:0,streak:0,b
 
 const box=document.createElement('div');box.style.cssText='position:fixed;inset:0;z-index:60;overflow:auto;padding:14px;background:linear-gradient(160deg,#05030c,#1a0b3a 60%,#071a3d);color:#f5ecc8;font-family:system-ui;display:none';document.body.append(box);
 const open=document.createElement('button');open.textContent='🏆 Championship';open.style.cssText='position:fixed;left:20px;right:20px;bottom:24px;z-index:25;padding:18px;font:800 18px system-ui;background:#b8860b;color:#fff';document.body.append(open);
-function view(title,html,btns){box.style.display='block';box.innerHTML=`<h2 style="color:#ffd24a">${title}</h2><div style="margin:8px 0;line-height:1.6">${html||''}</div>`;const g=document.createElement('div');g.style.cssText='display:flex;flex-wrap:wrap;gap:8px';for(const[l,f,off]of btns){const b=document.createElement('button');b.textContent=l;b.disabled=!!off;b.style.background='#5b2bb5';b.onclick=f;g.append(b)}box.append(g)}
+let autoT=0,lastResult='';
+// countdown screen that moves on by itself; opening any other screen (e.g. Home) pauses it
+function soon(title,html,fn,sec){let n=sec;const go=()=>{clearTimeout(autoT);fn()};view(title,html+`<p>Starting in <b id="cd">${n}</b>…</p>`,[['Start now',go],['Home',home]]);
+ const tick=()=>{if(--n<=0)return go();const e=$$('cd');if(e)e.textContent=n;autoT=setTimeout(tick,1000)};autoT=setTimeout(tick,1000)}
+function view(title,html,btns){clearTimeout(autoT);box.style.display='block';box.innerHTML=`<h2 style="color:#ffd24a">${title}</h2><div style="margin:8px 0;line-height:1.6">${html||''}</div>`;const g=document.createElement('div');g.style.cssText='display:flex;flex-wrap:wrap;gap:8px';for(const[l,f,off]of btns){const b=document.createElement('button');b.textContent=l;b.disabled=!!off;b.style.background='#5b2bb5';b.onclick=f;g.append(b)}box.append(g)}
 const who=t=>`${t.avatar||'👤'} ${t.name}${t.ai?` <small>(AI, ${t.style})</small>`:''}`;
 function home(){const c=S.champ,T=S.cur;view('GOGOMON UNDISPUTED CHAMPIONSHIP',c?`👑 Champion: <b>${c.name}</b><br>Team: ${c.team.join(', ')}<br>Defences: ${rec(c.name).defences}`:'No champion yet. The crown must be earned.',[
  ...(T?[['▶ Resume tournament',next]]:[]),[c?'Weekly challenger tournament':'First championship',setup,!!T],['AI trainers',trainers],['Gogodex',()=>{box.style.display='none';dex().then(home)}],['Hall of Champions',hall],...(T?[['Cancel tournament',()=>{S.cur=null;save();home()}]]:[]),['Close',()=>box.style.display='none']])}
@@ -1301,22 +1312,138 @@ function legal(p){const T=S.cur,mine=new Set(p.team),others=new Set(T.players.fl
 function aiDraft(p){const mine=p.team.map(by),st=STYLE[p.style];const score=d=>{let v=bst(d)/10+(p.types.includes(d.t)||p.types.includes(d.t2)?6:0)+(mine.some(m=>m.t==d.t)?-9:4)+(d.s[0]+d.s[2]+d.s[4])/30*st[1]+Math.max(d.s[1],d.s[3])/8*st[0];
  for(const t of Object.keys(COL))if(eff({t},{d})>1&&mine.filter(m=>eff({t},{d:m})>1).length>1)v-=3;return v+Math.random()*30*st[3]+Math.random()*6};return legal(p).sort((a,b)=>score(b)-score(a))[0].n}
 function draft(){const T=S.cur,N=T.players.length;while(T.pick<N*6){const p=T.players[T.pick%N];if(p.team.length>=6){T.pick++;continue}if(!p.ai){save();return humanPick(p)}p.team.push(aiDraft(p));T.pick++}
- save();view('TEAMS LOCKED 🔒',T.players.map(p=>`<b>${who(p)}</b><br><small>${p.team.join(', ')}</small>`).join('<br>')+`<br><br>${POOL().filter(d=>!T.players.some(p=>p.team.includes(d.n))).length} gogomons left undrafted.`,[['🎲 Random draw',()=>{T.round=seats(shuffle(T.players.map(p=>p.name)));T.lv=[T.round];T.m=0;T.win=[];save();drawShow(T.round,0)}]])}
+   T.round=seats(shuffle(T.players.map(p=>p.name)));T.lv=[T.round];T.m=0;T.win=[];T.roundLog=[];lastResult='';save();
+  const mine=T.players.filter(p=>!p.ai).map(p=>p.name);
+  const rosterHtml=T.players.map(p=>`<div style="padding:4px 8px;margin:3px 0;border-radius:6px;background:${p.ai?'#1b1440':'#28401b'};border-left:3px solid ${p.ai?'#7b5cd6':'#7fe0a0'}"><b>${who(p)}</b><br><small>${p.team.join(', ')}</small></div>`).join('');
+  soon('TOURNAMENT ARRANGEMENT',`<p style="margin:4px 0"><small>All players &amp; AI trainers are arranged below. You only play your own matches — AI vs AI fights run automatically in the background and declare their winners right alongside yours.</small></p>`+bracket()+(mine.length?`<p style="margin:6px 0"><b>Your first match is ready — starting automatically!</b></p>`:'')+rosterHtml,next,8)}
 function humanPick(p){const list=legal(p);view(`Round ${Math.floor(S.cur.pick/S.cur.size)+1}/6: ${p.name}, pick one`,`<small>Your team: ${p.team.join(', ')||'empty'}</small><br><input id="q" placeholder="Search name or type" style="width:100%">`,[]);const g=document.createElement('div');g.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:6px';box.append(g);
  const draw=()=>{g.innerHTML='';const q=$$('q').value.toLowerCase();list.filter(d=>(d.n+d.t+d.t2).toLowerCase().includes(q)).forEach(d=>{const b=document.createElement('button');b.style.background=d.legend?'#8a6508':'#3b2a6d';b.innerHTML=`${d.n}<small>${ty(d)} · ${bst(d)}</small>`;b.onclick=()=>{p.team.push(d.n);S.cur.pick++;draft()};g.append(b)})};$$('q').oninput=draw;draw()}
 const find=n=>S.cur.players.find(p=>p.name==n)||(S.champ&&S.champ.name==n?S.champ:null);
+// Pure in-memory AI vs AI battle simulation (zero DOM/3D side effects, zero screen flicker)
+function simAIMatch(A,B){
+ const t=[A.team.map(n=>mk(by(n))),B.team.map(n=>mk(by(n)))],a=[0,0],megaU=[false,false],zU=[false,false],st=[STYLE[A.style],STYLE[B.style]];
+ const pw=d=>d.s.reduce((x,y)=>x+y,0);
+ const hi=(x,y,m)=>!m.p?0:(22*m.p*x.s[m.k=='p'?0:2]*x.boost/y.s[m.k=='p'?1:3]/50+2)*(m.t==x.d.t||m.t==x.d.t2?1.5:1)*eff(m,y)*1.2*m.a/100;
+ const bh=(x,y)=>Math.max(0,...x.mv.filter(m=>m.left).map(m=>hi(x,y,m)));
+ const mu=(x,y)=>Math.min(1,bh(x,y)/y.hp)-Math.min(1,bh(y,x)/x.hp)+(pw(x.d)-pw(y.d))/1500+(x.s[4]>y.s[4]?.1:0);
+ const lead=(s,fieldOnly)=>{const foes_=fieldOnly?[t[1-s][a[1-s]]]:t[1-s];const fl=foes_.filter(c=>c&&c.hp>0);let best=a[s],top=-1e9;
+  t[s].forEach((c,k)=>{if(c.hp<=0)return;let v=fl.reduce((sum,f)=>sum+mu(c,f),0)/(fl.length||1);if(!fieldOnly)v-=Math.max(0,pw(c.d)-560)/600;if(v>top){top=v;best=k}});return best};
+ const chooseAI=s=>{const c=t[s][a[s]],f=t[1-s][a[1-s]],moves=c.mv.filter(m=>m.left),noise=Math.max(.02,(st[s]?st[s][3]:.25));
+  let best=null,top=-1e9;for(const m of moves.length?moves:[M.Headbutt]){const d=hi(c,f,m);
+   let v=m.k=='h'?(c.hp<c.max*.4?c.max*.45:0):m.k=='b'?(c.hp>c.max*.7&&c.boost<1.3&&bh(f,c)<c.hp*.4?f.max*.3:0):Math.min(d,f.hp)+(d>=f.hp?f.max:0);
+   v*=1+(rand()-.5)*noise;if(v>top){top=v;best=m}}
+  const last=t[s].filter(x=>x.hp>0).length==1,threat=pw(f.d)>=560&&bh(f,c)>=c.hp*.45;
+  if(!last&&bh(f,c)>=c.hp&&bh(c,f)<f.hp&&rand()<.35){let k=-1,v=mu(c,f)+.25;t[s].forEach((x,n)=>{if(n!=a[s]&&x.hp>0&&mu(x,f)>v){v=mu(x,f);k=n}});if(k>=0)return{sw:k}}
+  const d=hi(c,f,best),boost=(last||threat)&&best.p>0;
+  return{m:best,mega:!megaU[s]&&(last||threat)&&best.k!='h',z:!zU[s]&&boost&&d<f.hp}};
+ const applyMega=s=>{const c=t[s][a[s]];megaU[s]=true;c.mega=true;if(c.d.n=='Astralith'){c.s=[170,150,190,150,140];c.hp+=510-c.max;c.max=510}else{c.s=c.s.map(v=>Math.round(v*1.3));const add=Math.round(c.max*.25);c.max+=add;c.hp+=add}};
+ const applyMove=(s,ch)=>{const x=t[s][a[s]],y=t[1-s][a[1-s]],m=ch.m,self=m.k=='h'||m.k=='b';
+  if(x.hp<=0||(!self&&y.hp<=0))return;if(x.st=='stunned'){x.st=null;return}
+  const Z=ch.z&&!self&&!zU[s];if(m.left)m.left--;if(Z)zU[s]=true;
+  if(!self&&y.d.n==='Solvarax')return;
+  if(!Z&&x.d.n!=='Solvarax'&&rand()*100>m.a)return;
+  if(m.k=='h'){x.hp=Math.min(x.max,x.hp+x.max/2);if(m.e=='harmony'){x.st=null;x.s=x.s.map(v=>Math.round(v*1.15))}return}
+  if(m.k=='b'){x.boost=Math.min(2,x.boost+.35);return}
+  const r=damage(x,y,m);if(m.n=='Void Eclipse')y.s[3]=Math.round(y.s[3]*.8);if(Z)r.v=Math.round(r.v*1.8);
+  const rawHp=y.hp-r.v;y.hp=y.d.n==='Solvarax'&&rawHp<=0?Math.max(1,Math.round(y.max*.25)):Math.max(0,rawHp);
+  if(y.hp>0&&m.e&&!y.st&&y.d.n!=='Solvarax'&&rand()<.25)y.st=m.e=='burn'?'burned':'stunned'};
+ a[0]=lead(0,false);a[1]=lead(1,false);
+ for(let turn=0;turn<=300;turn++){
+  const ch=[chooseAI(0),chooseAI(1)];
+  for(const s of[0,1])if(ch[s].sw!==undefined){t[s][a[s]].boost=1;a[s]=ch[s].sw}
+  for(const s of[0,1])if(ch[s].mega&&t[s][a[s]].hp>0)applyMega(s);
+  const order=[0,1].filter(s=>ch[s].m).sort((x,y)=>t[y][a[y]].s[4]-t[x][a[x]].s[4]||rand()-.5);
+  for(const s of order)applyMove(s,ch[s]);
+  for(const s of[0,1]){const c=t[s][a[s]];if(c.hp>0&&c.st=='burned'&&c.d.n!=='Solvarax')c.hp=Math.max(0,c.hp-Math.round(c.max/16))}
+  const al=[t[0].some(c=>c.hp>0),t[1].some(c=>c.hp>0)];
+  if(!al[0]||!al[1]){return al[0]&&!al[1]?A:B}
+  for(const s of[0,1])if(t[s][a[s]].hp<=0)a[s]=lead(s,true);
+ }
+ const frac=s=>t[s].reduce((sum,c)=>sum+c.hp/c.max,0);
+ return frac(0)>=frac(1)?A:B}
+function advanceAt(r,m,name){const T=S.cur;T.lv=T.lv||[T.round];(T.lv[r+1]=T.lv[r+1]||[])[m]=name;T.win=T.lv[r+1].filter(Boolean)}
+function addStats(w,l){const r=rec(w.name),q=rec(l.name);r.w++;r.streak++;r.best=Math.max(r.best,r.streak);q.l++;q.streak=0}
+function roundName(len){return({2:'Final',4:'Semifinals',8:'Quarterfinals'}[len]||'Round of '+len)}
+function renderRoundResults(log,rLabel){
+ if(!log||!log.length)return'';
+ const h=log.filter(x=>x.human),ai=log.filter(x=>!x.human);
+ let out=`<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#141033;border:1px solid #4a5a9a">`;
+ out+=`<div style="font-size:12px;color:#ffd24a;font-weight:700;margin-bottom:4px">${rLabel} RESULTS</div>`;
+ h.forEach(x=>{out+=`<div>🏅 <b>${x.w}</b> beat ${x.l}</div>`});
+ if(ai.length){out+=`<div style="margin-top:4px;font-size:12px;color:#b9a0ff">Background AI matches:</div>`;ai.forEach(x=>{out+=`<div style="font-size:13px">⚡ <b>${x.w}</b> beat ${x.l}</div>`})}
+ return out+`</div>`}
+function resolveRemainingAIInRound(r){
+ const T=S.cur,B=T.round.length,cnt=B/2,log=T.roundLog||(T.roundLog=[]);
+ T.lv=T.lv||[T.round];T.lv[r+1]=T.lv[r+1]||[];
+ for(let m=0;m<cnt;m++){
+  if(T.lv[r+1][m])continue;
+  const nA=T.round[m*2],nB=T.round[m*2+1];
+  if(!nA)continue;
+  if(!nB){advanceAt(r,m,nA);continue}
+  const a=find(nA),b=find(nB);
+  if(a.ai&&b.ai){const w=simAIMatch(a,b),l=w==a?b:a;addStats(w,l);advanceAt(r,m,w.name);log.push({w:w.name,l:l.name,human:false})}
+ }
+}
 function next(){const T=S.cur;if(!T)return home();if(!T.round)return draft();
- if(T.title){const[a,b]=[S.champ.name,T.title.ch];return view('👑 TITLE DEFENCE (best of 3)',`<b>${a}</b> ${T.title.s[0]} : ${T.title.s[1]} <b>${b}</b>`,[['Fight',()=>match(S.champ,find(b))],['Home',home]])}
- if(T.m*2>=T.round.length){if(T.win.length==1)return crown(T.win[0]);T.round=T.win;T.win=[];T.m=0;save()}
- if(!T.round[T.m*2+1]){advance(T.round[T.m*2]);T.m++;save();return next()}
- const a=find(T.round[T.m*2]),b=find(T.round[T.m*2+1]),label={2:'Final',4:'Semifinals',8:'Quarterfinals'}[T.round.length]||'Round of '+T.round.length;
- view(label,bracket()+`<b>Next: ${who(a)} vs ${who(b)}</b>`,[['Play match',()=>match(a,b)],['Home',home]])}
-function won(w,l){const T=S.cur,r=rec(w.name),q=rec(l.name);r.w++;r.streak++;r.best=Math.max(r.best,r.streak);q.l++;q.streak=0;
- if(T.title){T.title.s[w.name==S.champ.name?0:1]++;if(Math.max(...T.title.s)==2){const kept=T.title.s[0]==2;if(kept)rec(S.champ.name).defences++;else{rec(w.name).titles++;S.champ={...w}}S.hall.push({name:S.champ.name,team:S.champ.team,how:kept?'retained the title':'won the title'});S.cur=null}}else{advance(w.name);T.m++}
- save();view('🏅 '+w.name+' wins!',S.cur&&!S.cur.title?bracket():'',[['Continue',()=>S.cur?next():home()]])}
+ if(T.title){
+  const[a,b]=[S.champ.name,T.title.ch];const c=find(b);
+  if(S.champ.ai&&c.ai){
+   const tdLog=[];
+   while(S.cur&&S.cur.title){const w=simAIMatch(S.champ,c),l=w==S.champ?c:S.champ;tdLog.push({w:w.name,l:l.name,human:false});won(w,l,true)}
+   lastResult+=renderRoundResults(tdLog,'TITLE DEFENCE (AI vs AI)');
+   return view('🏆 '+S.champ.name+' is the champion',lastResult+bracket(),[['Home',home]])}
+  return soon('👑 TITLE DEFENCE (best of 3)',lastResult+`<b>${a}</b> ${T.title.s[0]} : ${T.title.s[1]} <b>${b}</b>`,()=>match(S.champ,c),4)}
+ T.lv=T.lv||[T.round];
+ const B0=T.lv[0].length,r=Math.log2(B0/T.round.length),cnt=T.round.length/2,label=roundName(T.round.length);
+ T.lv[r+1]=T.lv[r+1]||[];
+ // Auto-advance any BYEs in this round silently
+ for(let m=0;m<cnt;m++){if(!T.lv[r+1][m]&&T.round[m*2]&&!T.round[m*2+1])advanceAt(r,m,T.round[m*2])}
+ // Find any unresolved human matches in the current round
+ let nextHuman=-1;
+ for(let m=0;m<cnt;m++){
+  if(T.lv[r+1][m])continue;
+  const a=find(T.round[m*2]),b=find(T.round[m*2+1]);
+  if(a&&b&&(!a.ai||!b.ai)){nextHuman=m;break}
+ }
+ if(nextHuman>=0){
+  T.m=nextHuman;const a=find(T.round[nextHuman*2]),b=find(T.round[nextHuman*2+1]);save();
+  return soon(label,lastResult+bracket()+`<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#1d2e5c;border:1px solid #4aa3ff;text-align:center"><div style="font-size:12px;color:#ffd24a;font-weight:700">NEXT FIGHT ANNOUNCEMENT</div><b style="font-size:17px">${who(a)} vs ${who(b)}</b></div>`,()=>match(a,b),5)}
+ // No human matches left in this round — resolve ALL AI-vs-AI matches in the background simultaneously
+ resolveRemainingAIInRound(r);
+ const roundLog=T.roundLog||[];
+ if(roundLog.length)lastResult=renderRoundResults(roundLog,label);
+ T.roundLog=[];
+ const winners=T.lv[r+1].filter(Boolean);
+ if(winners.length<=1){save();return crown(winners[0])}
+ T.round=T.lv[r+1].slice();T.win=[];T.m=0;save();
+ // If no human remains alive, finish remaining AI-vs-AI rounds automatically in the background
+ const anyHumanAlive=T.round.some(n=>{const p=n&&find(n);return p&&!p.ai});
+ if(!anyHumanAlive){
+  let safety=0;
+  while(S.cur&&!S.cur.title&&S.cur.round.length>1&&safety++<10){
+   const rr=Math.log2(S.cur.lv[0].length/S.cur.round.length),lbl=roundName(S.cur.round.length);
+   S.cur.roundLog=[];resolveRemainingAIInRound(rr);
+   if(S.cur.roundLog.length)lastResult+=renderRoundResults(S.cur.roundLog,lbl);
+   const ws=S.cur.lv[rr+1].filter(Boolean);
+   if(ws.length<=1){save();return crown(ws[0])}
+   S.cur.round=S.cur.lv[rr+1].slice();S.cur.win=[];S.cur.m=0;
+  }
+  save();return}
+ return next()}
+function won(w,l,silent){const T=S.cur;addStats(w,l);
+ if(T.title){
+  T.title.s[w.name==S.champ.name?0:1]++;
+  if(!silent)lastResult=`<p>🏅 <b>${w.name}</b> beat ${l.name}</p>`;
+  if(Math.max(...T.title.s)==2){const kept=T.title.s[0]==2;if(kept)rec(S.champ.name).defences++;else{rec(w.name).titles++;S.champ={...w}}S.hall.push({name:S.champ.name,team:S.champ.team,how:kept?'retained the title':'won the title'});S.cur=null}
+  save();if(silent)return;if(S.cur)return next();return view('🏆 '+S.champ.name+' is the champion',lastResult,[['Home',home]])}
+ const r=Math.log2(T.lv[0].length/T.round.length);
+ T.roundLog=T.roundLog||[];
+ T.roundLog.push({w:w.name,l:l.name,human:!w.ai||!l.ai});
+ advanceAt(r,T.m,w.name);
+ save();if(silent)return;return next()}
 function crown(n){const T=S.cur,p=find(n);S.history.push({size:T.size,winner:n,players:T.players});
- S.history.at(-1).lv=T.lv;if(T.weekly){T.title={ch:n,s:[0,0]};save();return view('CHALLENGER DECIDED',bracket()+`${who(p)} faces champion <b>${S.champ.name}</b>.`,[['To title defence',next]])}
- S.champ={...p};rec(n).titles++;S.hall.push({name:n,team:p.team,how:'first Undisputed Champion'});S.cur=null;save();view('🏆 THE FIRST UNDISPUTED CHAMPION 🏆',`<div style="font-size:60px;text-align:center">🏆</div><b>${who(p)}</b><br>${p.team.join(', ')}`,[['Home',home]])}
+ S.history.at(-1).lv=T.lv;if(T.weekly){T.title={ch:n,s:[0,0]};save();return next()}
+ S.champ={...p};rec(n).titles++;S.hall.push({name:n,team:p.team,how:'first Undisputed Champion'});S.cur=null;save();view('🏆 THE FIRST UNDISPUTED CHAMPION 🏆',`<div style="font-size:60px;text-align:center">🏆</div><b>${who(p)}</b><br>${p.team.join(', ')}${lastResult}`,[['Home',home]])}
 
 async function match(A,B){const fast=!!(A.ai&&B.ai),side=[A,null,B];box.style.display='none';open.style.display='none';
  if(!$$('msg')||!$$('btns'))$$('panel').innerHTML='<div id="msg"></div><div class="grid" id="btns"></div>';$$('btns').innerHTML='';
@@ -1437,6 +1564,20 @@ const oldHome=home;home=()=>{if(S.cur)return oldHome();lobbyUp=0;view('GOGOMON U
 document.addEventListener('click',e=>{const b=e.target.closest('[data-say],[data-send]');if(!b)return;const t=b.dataset.say||b.previousElementSibling.value.trim();if(!t)return;N.c?.open&&!N.host?N.c.send({vote:t}):vote(hostName(),t)});
 // show the button only on the main menu, so it never covers battle controls
 const onMenu=()=>open.style.visibility=$$('btns')?.textContent.includes('Play with Computer')?'visible':'hidden';new MutationObserver(onMenu).observe($$('panel'),{childList:true,subtree:true});onMenu();
+// ===== CHAMPION SHOWCASE ON HOME (stays until the title is lost) =====
+const shine=document.createElement('div');shine.id='champShine';shine.hidden=true;$$('panel').prepend(shine);
+let shineKey='';
+const champShine=()=>{const c=S.champ,won=c&&rec(c.name).titles>0;
+ const g=won?((!c.ai&&getProfile(c.name)?.partner)||c.team[0]):'',key=won?[c.name,g,rec(c.name).defences].join('|'):'';
+ const off=!won||!$$('btns')?.textContent.includes('Play with Computer');if(shine.hidden!==off)shine.hidden=off;
+ if(key===shineKey)return;shineKey=key;shine.textContent='';if(!won)return;
+ const d=by(g);if(d){const im=document.createElement('img');im.src=thumb(d);im.alt=g;shine.append(im)}
+ const t=document.createElement('div'),add=(tag,x)=>{const e=document.createElement(tag);e.textContent=x;t.append(e)};
+ add('div','👑 Undisputed Champion');add('b',c.name);add('div',g+' · Defences: '+rec(c.name).defences);shine.append(t)};
+new MutationObserver(champShine).observe($$('panel'),{childList:true,subtree:true});
+new MutationObserver(champShine).observe(box,{attributes:true,childList:true});
+champShine();
+
 
 // ===== COMPACT MENU AND LOBBY CHAT (Gaming ID required) =====
 const ui={menu:false,talk:false,draft:''},TALK=[],safe=t=>String(t||'').replace(/[<>&"']/g,'').trim().slice(0,120);
