@@ -1072,7 +1072,7 @@ $('dexBadge').onclick=()=>dex();
 function dex(pick){return new Promise(done=>{
  const allowSol=pick?(pick.allowSol!==undefined?!!pick.allowSol:(isPrem()&&!pick.partnerMode)):isPrem();
  const base=allowSol?[LEGEND,...DEX]:DEX;
- const all=base.filter(d=>!pick||(!pick.taken.has(d.n)&&(pick.allNonSol?d.n!=='Solvarax':!!d.legend==!!pick.lg))),team=[];
+ const all=base.filter(d=>pick&&pick.only?pick.only.has(d.n):!pick||(!pick.taken.has(d.n)&&(pick.allNonSol?d.n!=='Solvarax':!!d.legend==!!pick.lg))),team=[];
  const el=(tag,css,html)=>{const e=document.createElement(tag);if(css)e.style.cssText=css;if(html)e.innerHTML=html;return e};
  const box=el('div','position:fixed;inset:0;z-index:35;background:var(--card);color:var(--ink);display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top,0px) + 8px) 8px calc(env(safe-area-inset-bottom,0px) + 8px)');
  const head=el('div','font-weight:800;margin-bottom:6px'),bar=el('div','display:flex;gap:6px;margin-bottom:6px'),find=el('input','flex:1;min-width:0;font:600 16px system-ui;padding:6px'),sel=el('select','font:600 14px system-ui'),list=el('div','flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:6px;align-content:start'),foot=el('div','display:flex;gap:6px;margin-top:6px'),info=el('div','position:absolute;inset:0;background:var(--card);overflow:auto;padding:14px;display:none');
@@ -1311,11 +1311,19 @@ function setup(){const weekly=!!S.champ;view(weekly?'WEEKLY CHALLENGER':'FIRST C
 function legal(p){const T=S.cur,mine=new Set(p.team),others=new Set(T.players.flatMap(q=>q.team)),has=p.team.some(n=>by(n).legend),ok=d=>!mine.has(d.n)&&!(has&&d.legend);const u=POOL().filter(d=>ok(d)&&!others.has(d.n));return u.length?u:POOL().filter(ok)}
 function aiDraft(p){const mine=p.team.map(by),st=STYLE[p.style];const score=d=>{let v=bst(d)/10+(p.types.includes(d.t)||p.types.includes(d.t2)?6:0)+(mine.some(m=>m.t==d.t)?-9:4)+(d.s[0]+d.s[2]+d.s[4])/30*st[1]+Math.max(d.s[1],d.s[3])/8*st[0];
  for(const t of Object.keys(COL))if(eff({t},{d})>1&&mine.filter(m=>eff({t},{d:m})>1).length>1)v-=3;return v+Math.random()*30*st[3]+Math.random()*6};return legal(p).sort((a,b)=>score(b)-score(a))[0].n}
-function draft(){const T=S.cur,N=T.players.length;while(T.pick<N*6){const p=T.players[T.pick%N];if(p.team.length>=6){T.pick++;continue}if(!p.ai){save();return humanPick(p)}p.team.push(aiDraft(p));T.pick++}
-   T.round=seats(shuffle(T.players.map(p=>p.name)));T.lv=[T.round];T.m=0;T.win=[];T.roundLog=[];lastResult='';save();
-  const mine=T.players.filter(p=>!p.ai).map(p=>p.name);
-  const rosterHtml=T.players.map(p=>`<div style="padding:4px 8px;margin:3px 0;border-radius:6px;background:${p.ai?'#1b1440':'#28401b'};border-left:3px solid ${p.ai?'#7b5cd6':'#7fe0a0'}"><b>${who(p)}</b><br><small>${p.team.join(', ')}</small></div>`).join('');
-  soon('TOURNAMENT ARRANGEMENT',`<p style="margin:4px 0"><small>All players &amp; AI trainers are arranged below. You only play your own matches — AI vs AI fights run automatically in the background and declare their winners right alongside yours.</small></p>`+bracket()+(mine.length?`<p style="margin:6px 0"><b>Your first match is ready — starting automatically!</b></p>`:'')+rosterHtml,next,8)}
+function draft(){const T=S.cur;T.round=seats(shuffle(T.players.map(p=>p.name)));T.lv=[T.round];T.m=0;T.win=[];T.roundLog=[];lastResult='';save();next()}
+let picking=0;
+async function chooseTeam(name,team,options){picking=1;box.style.display='none';
+ while(team.length<6){const has=team.some(n=>by(n).legend),only=new Set(options().filter(n=>!team.includes(n)&&!(has&&by(n).legend)));if(!only.size)break;
+  team.push(await dex({title:`${name}: pick ${team.length+1} of 6${team.length?' ('+team.join(', ')+')':''}`,only,taken:new Set(),allowSol:true}))}
+ picking=0;box.style.display='block'}
+const ready=p=>p.ai||p.team.length>=6;
+const fillAI=p=>{if(p.ai)while(p.team.length<6)p.team.push(aiDraft(p))};
+function askTeam(p){const T=S.cur;if(!N.host||!p.remote||ready(p)||N.pending[p.name])return;
+ request(p.name,{teamPick:{only:legal(p).map(d=>d.n),team:p.team}}).then(list=>{if(S.cur!==T||!Array.isArray(list))return;
+  for(const n of list)if(p.team.length<6&&legal(p).some(d=>d.n==n))p.team.push(n);save();
+  if(!ready(p))return askTeam(p); // someone else took a pick first
+  if($$('waitTeam')&&box.style.display!=='none')next()})}
 function humanPick(p){const list=legal(p);view(`Round ${Math.floor(S.cur.pick/S.cur.size)+1}/6: ${p.name}, pick one`,`<small>Your team: ${p.team.join(', ')||'empty'}</small><br><input id="q" placeholder="Search name or type" style="width:100%">`,[]);const g=document.createElement('div');g.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:6px';box.append(g);
  const draw=()=>{g.innerHTML='';const q=$$('q').value.toLowerCase();list.filter(d=>(d.n+d.t+d.t2).toLowerCase().includes(q)).forEach(d=>{const b=document.createElement('button');b.style.background=d.legend?'#8a6508':'#3b2a6d';b.innerHTML=`${d.n}<small>${ty(d)} · ${bst(d)}</small>`;b.onclick=()=>{p.team.push(d.n);S.cur.pick++;draft()};g.append(b)})};$$('q').oninput=draw;draw()}
 const find=n=>S.cur.players.find(p=>p.name==n)||(S.champ&&S.champ.name==n?S.champ:null);
@@ -1381,10 +1389,11 @@ function resolveRemainingAIInRound(r){
   if(!nA)continue;
   if(!nB){advanceAt(r,m,nA);continue}
   const a=find(nA),b=find(nB);
-  if(a.ai&&b.ai){const w=simAIMatch(a,b),l=w==a?b:a;addStats(w,l);advanceAt(r,m,w.name);log.push({w:w.name,l:l.name,human:false})}
+  if(a.ai&&b.ai){fillAI(a);fillAI(b);const w=simAIMatch(a,b),l=w==a?b:a;addStats(w,l);advanceAt(r,m,w.name);log.push({w:w.name,l:l.name,human:false})}
  }
 }
-function next(){const T=S.cur;if(!T)return home();if(!T.round)return draft();
+function next(){if(picking)return;const T=S.cur;if(!T)return home();if(!T.round)return draft();
+ T.players.forEach(askTeam);
  if(T.title){
   const[a,b]=[S.champ.name,T.title.ch];const c=find(b);
   if(S.champ.ai&&c.ai){
@@ -1399,15 +1408,19 @@ function next(){const T=S.cur;if(!T)return home();if(!T.round)return draft();
  // Auto-advance any BYEs in this round silently
  for(let m=0;m<cnt;m++){if(!T.lv[r+1][m]&&T.round[m*2]&&!T.round[m*2+1])advanceAt(r,m,T.round[m*2])}
  // Find any unresolved human matches in the current round
- let nextHuman=-1;
+ let nextHuman=-1,unready=[];
  for(let m=0;m<cnt;m++){
   if(T.lv[r+1][m])continue;
   const a=find(T.round[m*2]),b=find(T.round[m*2+1]);
-  if(a&&b&&(!a.ai||!b.ai)){nextHuman=m;break}
+  if(a&&b&&(!a.ai||!b.ai)){if(ready(a)&&ready(b)){nextHuman=m;break}unready.push(a,b)}
  }
  if(nextHuman>=0){
-  T.m=nextHuman;const a=find(T.round[nextHuman*2]),b=find(T.round[nextHuman*2+1]);save();
+  T.m=nextHuman;const a=find(T.round[nextHuman*2]),b=find(T.round[nextHuman*2+1]);fillAI(a);fillAI(b);save();
   return soon(label,lastResult+bracket()+`<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#1d2e5c;border:1px solid #4aa3ff;text-align:center"><div style="font-size:12px;color:#ffd24a;font-weight:700">NEXT FIGHT ANNOUNCEMENT</div><b style="font-size:17px">${who(a)} vs ${who(b)}</b></div>`,()=>match(a,b),5)}
+ if(unready.length){
+  const p=unready.find(q=>!ready(q)&&!(q.remote&&N.host));
+  if(p)return chooseTeam(p.name,p.team,()=>legal(p).map(d=>d.n)).then(()=>{save();next()});
+  return view('Waiting for teams',`<div id="waitTeam">${unready.filter(q=>!ready(q)).map(q=>q.name).join(', ')} still choosing.</div>`+bracket(),[['Home',home]])}
  // No human matches left in this round — resolve ALL AI-vs-AI matches in the background simultaneously
  resolveRemainingAIInRound(r);
  const roundLog=T.roundLog||[];
@@ -1510,7 +1523,8 @@ function join(){localView('JOIN TOURNAMENT','Trainer name<input id="jn" maxlengt
  peer.on('open',()=>{const c=peer.connect('gogocup-'+code,{reliable:true});c.on('open',()=>{N.c=c;c.send({join:name});localView('Joined room '+code,'Waiting for the host.',[])});
   c.on('close',()=>localView('Disconnected','Join again with the same name and code.',[['Rejoin',join]]));c.on('data',d=>{q=q.then(()=>guest(c,d)).catch(console.error)})})}],['Back',home]])}
 async function guest(c,d){const reply=v=>c.send({reply:v}),panel=()=>{if(!$$('msg')||!$$('btns'))$$('panel').innerHTML='<div id="msg"></div><div class="grid" id="btns"></div>';box.style.display='none'};
- if(d.view)localView(d.view[0],d.view[1],[]);
+ if(d.teamPick){const team=[...d.teamPick.team];chooseTeam(N.me,team,()=>d.teamPick.only).then(()=>{localView('Team ready','Waiting for your match.',[]);reply(team.slice(d.teamPick.team.length))})}
+ else if(d.view){if(!picking)localView(d.view[0],d.view[1],[])}
  else if(d.pick){localView(N.me+', pick one','Your team: '+(d.team.join(', ')||'empty'),d.pick.map(n=>[n+' · '+ty(by(n)),()=>{localView('Picked '+n,'',[]);reply(n)}]))}
  else if(d.battle){panel();ALL.splice(0,ALL.length,0,2);team=[[],[],[],[]];act=[0,0,0,0];used=[false,false,false,false];[[-2.3,.5],[-2,-1.3],[2.3,.5],[2,-1.3]].forEach(([x,z],i)=>{POS[i][0]=x;POS[i][1]=z;slot[i].position.set(x,0,z);slot[i].clear()})}
  else if(d.sum){panel();const[i,n,mega]=d.sum,m=mk(by(n));m.mega=mega;team[i]=[m];act[i]=0;await summon(i)}
