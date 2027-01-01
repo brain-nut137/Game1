@@ -1,9 +1,9 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <script>
 window.SUPABASE_CONFIG={
-  url:"https://gchtfndaedxmmjimdmmp.supabase.co",
-  anonKey:"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdjaHRmbmRhZWR4bW1qaW1kbW1wIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg3MTg2OTUsImV4cCI6MjExNDI5NDY5NX0.MFEd5o1wnWR6UxvjPnPyJaB_QaeNv24breRoIueL0kc",
-  publishableKey:"sb_publishable_AprOyKElEt7q7e-CEhsbrg_17LRo14r"
+  url:"https://dvxjiymhledhecvyjqyc.supabase.co",
+  anonKey:"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR2eGppeW1obGVkaGVjdnlqcXljIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg3MzEwNTYsImV4cCI6MjExNDMwNzA1Nn0.LcyRYhoNjDWpH5T3Y0ZPTSdQokrP4vngCRlupiCPlEA",
+  publishableKey:"sb_publishable_OeFc79PM25aO-jBVpAYjIw_H7xJKwhB"
 };
 </script>
 
@@ -1559,8 +1559,9 @@ function vote(name,text){if(S.cur)return;const t=text.toLowerCase().trim(),say_=
  if(V.start.size>=need())return startByVote();home()}
 function startByVote(){const n=voteSize(),online=Object.keys(N.conns).filter(k=>N.conns[k].open);V.start.clear();V.size={};V.log=[];
  L.size=Math.max(n,online.length+1);L.byes=false;L.ai=new Set();L.local=hostName();L.guests=new Set(online);lobby();[...box.querySelectorAll('button')].find(b=>b.textContent=='Start draft')?.click()}
-const oldHome=home;home=()=>{if(S.cur)return oldHome();lobbyUp=0;view('GOGOMON UNDISPUTED CHAMPIONSHIP',(S.champ?`👑 Champion: <b>${S.champ.name}</b>`:'No participants yet.')+emptyChart(voteSize())+`<p><button data-tog="menu">☰ Menu</button> <button data-tog="talk">💬 Chat</button></p><div class="mini" data-box="menu" hidden>${chat()}</div><div class="mini" data-box="talk" hidden>${talkBox()}</div>`,
+const oldHome=home;home=()=>{if(S.cur)return oldHome();lobbyUp=0;view('GOGOMON UNDISPUTED CHAMPIONSHIP',(S.champ?`👑 Champion: <b>${S.champ.name}</b>`:'No participants yet.')+`<div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0"><button data-host-online style="background:#1d6fe0;color:#fff;font-weight:700;padding:10px 14px;border-radius:8px;border:none;flex:1;min-width:150px">🌐 Host Online Tournament</button><button data-join-online style="background:#287a4a;color:#fff;font-weight:700;padding:10px 14px;border-radius:8px;border:none;flex:1;min-width:150px">🔗 Join Tournament</button></div>`+emptyChart(voteSize())+`<p><button data-tog="menu">☰ Menu</button> <button data-tog="talk">💬 Chat</button></p><div class="mini" data-box="menu" hidden>${chat()}</div><div class="mini" data-box="talk" hidden>${talkBox()}</div>`,
  [['AI trainers',trainers],['Hall of Champions',hall],['Close',()=>box.style.display='none']])};
+document.addEventListener('click',e=>{if(e.target.closest('[data-host-online]'))return lobby();if(e.target.closest('[data-join-online]'))return join()});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-say],[data-send]');if(!b)return;const t=b.dataset.say||b.previousElementSibling.value.trim();if(!t)return;N.c?.open&&!N.host?N.c.send({vote:t}):vote(hostName(),t)});
 // show the button only on the main menu, so it never covers battle controls
 const onMenu=()=>open.style.visibility=$$('btns')?.textContent.includes('Play with Computer')?'visible':'hidden';new MutationObserver(onMenu).observe($$('panel'),{childList:true,subtree:true});onMenu();
@@ -1635,5 +1636,58 @@ function brainEnd(sideWon){if(online_()||!humans.length)return;const i=ALL.find(
 <script>
 // Some in-app previews block real form submission, so fire the submit handler directly
 document.addEventListener('click',e=>{const b=e.target.closest('button[type=submit]');if(b&&b.form){e.preventDefault();b.form.dispatchEvent(new Event('submit',{cancelable:true}))}});
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+(()=>{
+const cfg=window.SUPABASE_CONFIG;
+const TABLES=('players gogomon battles battle_participants battle_gogomon battle_actions battle_results ai_profiles ai_memories ai_decisions ai_battle_performance ai_strategy_history tournaments tournament_entries tournament_rounds tournament_matches tournament_champions chat_rooms chat_members chat_messages chat_reactions chat_reports').split(' ').map(t=>'gg_'+t);
+const el=(tag,text,css)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(css)e.style.cssText=css;return e};
+const pill=el('button','● Connecting','position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 2px);z-index:70;font:700 11px system-ui;padding:3px 9px;border-radius:99px;border:0;background:#222;color:#fc3;width:auto;min-height:0');
+const panel=el('div','','display:none;position:fixed;inset:30px 10px 10px;z-index:69;overflow:auto;padding:14px;border-radius:12px;background:#140f22;color:#eee;font:14px/1.5 system-ui');
+const state=el('p'),email=el('input'),pass=el('input'),who=el('p','Not signed in.'),out=el('pre','','white-space:pre-wrap;font-size:12px');
+email.type='email';email.placeholder='Email';pass.type='password';pass.placeholder='Password (6+ characters)';
+for(const i of[email,pass])i.style.cssText='display:block;width:100%;padding:8px;margin:4px 0;font:14px system-ui';
+const btn=(text,fn)=>{const b=el('button',text,'margin:3px;padding:8px 12px;font:700 13px system-ui');b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){who.textContent='Failed: '+e.message}b.disabled=false};return b};
+let db=null;
+const set=(text,color)=>{pill.textContent='● '+text;pill.style.color=color;state.textContent='Server: '+text};
+async function ping(){
+ set('Connecting','#fc3');
+ try{if(!window.supabase)throw 0;
+  const r=await fetch(cfg.url+'/auth/v1/health',{headers:{apikey:cfg.anonKey},signal:AbortSignal.timeout(8000)});
+  if(!r.ok)throw 0;
+  if(!db){db=window.supabase.createClient(cfg.url,cfg.anonKey);
+   db.auth.onAuthStateChange((_,s)=>{who.textContent=s?'Signed in as '+s.user.email:'Not signed in.'})}
+  set('Connected','#5e8');
+ }catch(e){set('Disconnected','#f77')}
+}
+const need=()=>{if(!db)throw new Error('not connected to the server')};
+async function auth(method){need();
+ const{data,error}=await db.auth[method]({email:email.value.trim(),password:pass.value});
+ if(error)throw error;
+ pass.value='';
+ if(!data.session)who.textContent='Account request sent. Check your email to confirm it, then sign in.';
+}
+async function check(){need();out.textContent='Checking…';
+ const lines=await Promise.all(TABLES.map(async t=>{
+  const{error}=await db.from(t).select('*').limit(1);
+  if(!error)return'OK       '+t;
+  const c=error.code;
+  const label=c==='PGRST205'||c==='42P01'?'MISSING':c==='42501'?'BLOCKED':c==='42P17'?'RLS LOOP':'ERROR';
+  return label+'  '+t+'  ('+(c||'')+' '+error.message+')';
+ }));
+ out.textContent=lines.join('\n');
+}
+panel.append(state,btn('Retry connection',ping),el('h3','Account'),who,email,pass,
+ btn('Sign in',()=>auth('signInWithPassword')),btn('Create account',()=>auth('signUp')),
+ btn('Sign out',async()=>{need();const{error}=await db.auth.signOut();if(error)throw error}),
+ el('p','Your Gaming ID and progress are still saved on this device only.'),
+ el('h3','Database check'),btn('Check tables',check),out,btn('Close',()=>panel.style.display='none'));
+// keep game keyboard shortcuts from seeing what is typed here
+panel.addEventListener('keydown',e=>e.stopPropagation());
+pill.onclick=()=>panel.style.display=panel.style.display==='none'?'block':'none';
+document.body.append(pill,panel);
+ping();
+})();
 </script>
 </body></html>
