@@ -1,12 +1,4 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
-<script>
-window.SUPABASE_CONFIG={
-  url:"https://dvxjiymhledhecvyjqyc.supabase.co",
-  anonKey:"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR2eGppeW1obGVkaGVjdnlqcXljIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg3MzEwNTYsImV4cCI6MjExNDMwNzA1Nn0.LcyRYhoNjDWpH5T3Y0ZPTSdQokrP4vngCRlupiCPlEA",
-  publishableKey:"sb_publishable_OeFc79PM25aO-jBVpAYjIw_H7xJKwhB"
-};
-</script>
-
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Gogomon: Hell and Fire</title>
 <meta name="claude:search" content="A 3D turn-based creature battle game for two teams of two, with up to four players or computer partners. Each player gets six random original monsters with types, stats and animated attacks, fighting in a photographed evening park.">
@@ -1333,7 +1325,7 @@ function soon(title,html,fn,sec){let n=sec;const go=()=>{clearTimeout(autoT);fn(
 function view(title,html,btns){clearTimeout(autoT);box.style.display='block';box.innerHTML=`<h2 style="color:#ffd24a">${title}</h2><div style="margin:8px 0;line-height:1.6">${html||''}</div>`;const g=document.createElement('div');g.style.cssText='display:flex;flex-wrap:wrap;gap:8px';for(const[l,f,off]of btns){const b=document.createElement('button');b.textContent=l;b.disabled=!!off;b.style.background='#5b2bb5';b.onclick=f;g.append(b)}box.append(g)}
 const who=t=>`${t.avatar||'👤'} ${t.name}${t.ai?` <small>(AI, ${t.style})</small>`:''}`;
 function home(){const c=S.champ,T=S.cur;view('GOGOMON UNDISPUTED CHAMPIONSHIP',c?`👑 Champion: <b>${c.name}</b><br>Team: ${c.team.join(', ')}<br>Defences: ${rec(c.name).defences}`:'No champion yet. The crown must be earned.',[
- ...(T?[['▶ Resume tournament',next]]:[]),[c?'Weekly challenger tournament':'First championship',setup,!!T],['AI trainers',trainers],['Gogodex',()=>{box.style.display='none';dex().then(home)}],['Hall of Champions',hall],...(T?[['Cancel tournament',()=>{S.cur=null;save();home()}]]:[]),['Close',()=>box.style.display='none']])}
+ ...(T?[['▶ Resume tournament',next]]:[]),[c?'Weekly challenger tournament':'First championship',setup,!!T],['Daily Arena',arena],['AI trainers',trainers],['Gogodex',()=>{box.style.display='none';dex().then(home)}],['Hall of Champions',hall],...(T?[['Cancel tournament',()=>{S.cur=null;save();home()}]]:[]),['Close',()=>box.style.display='none']])}
 function trainers(){view('AI TRAINER MANAGEMENT',S.roster.map((t,i)=>`${who(t)}<br><small>Likes ${t.types.join(', ')} · ${rec(t.name).w}W ${rec(t.name).l}L <a href="#" data-i="${i}" style="color:#7ab8ff">remove</a></small>`).join('<br>')||'No trainers yet.',[['+ ADD AI TRAINER',()=>{newAI();trainers()}],['Back',home]]);
  box.querySelectorAll('a[data-i]').forEach(a=>a.onclick=e=>{e.preventDefault();S.roster.splice(+a.dataset.i,1);save();trainers()})}
 function hall(){view('HALL OF CHAMPIONS',(S.hall.map((h,i)=>`${i+1}. 👑 <b>${h.name}</b> · ${h.how}<br><small>${h.team.join(', ')}</small>`).join('<br>')||'Empty.')+'<h3>Records</h3>'+Object.entries(S.records).map(([n,r])=>`${n}: ${r.w}W ${r.l}L, ${r.titles} titles, ${r.defences} defences, best streak ${r.best}`).join('<br>')+'<h3>Past tournaments</h3>'+S.history.map(h=>`<details><summary>${h.size}-trainer, winner ${h.winner}</summary>${h.players.map(p=>`${p.name}: ${p.team.join(', ')}`).join('<br>')}</details>`).join(''),[['Back',home]])}
@@ -1490,7 +1482,7 @@ function crown(n){const T=S.cur,p=find(n);S.history.push({size:T.size,winner:n,p
  S.history.at(-1).lv=T.lv;if(T.weekly){T.title={ch:n,s:[0,0]};save();return next()}
  S.champ={...p};rec(n).titles++;S.hall.push({name:n,team:p.team,how:'first Undisputed Champion'});S.cur=null;save();view('🏆 THE FIRST UNDISPUTED CHAMPION 🏆',`<div style="font-size:60px;text-align:center">🏆</div><b>${who(p)}</b><br>${p.team.join(', ')}${lastResult}`,[['Home',home]])}
 
-async function match(A,B){const fast=!!(A.ai&&B.ai),side=[A,null,B];box.style.display='none';open.style.display='none';
+async function match(A,B,done){const fast=!!(A.ai&&B.ai),side=[A,null,B];box.style.display='none';open.style.display='none';
  if(!$$('msg')||!$$('btns'))$$('panel').innerHTML='<div id="msg"></div><div class="grid" id="btns"></div>';$$('btns').innerHTML='';
  const keep={tween,say,spark,summon,animate,evolve,hud};
  if(fast){tween=(ms,f)=>{f(1);return Promise.resolve()};say=async()=>{};spark=()=>{};animate=async()=>{};hud=()=>{};
@@ -1509,7 +1501,7 @@ async function match(A,B){const fast=!!(A.ai&&B.ai),side=[A,null,B];box.style.di
    const a=alive(0),b=alive(2);if(!a||!b||turn>300){const left=i=>team[i].reduce((s,c)=>s+c.hp/c.max,0);winner=a&&!b?A:b&&!a?B:left(0)>=left(2)?A:B;break}
    for(const i of[0,2])if(P(i).hp<=0){act[i]=side[i].ai?brainLead(i,true):(seat=i,await menu)(`${side[i].name}, send out your next gogomon.`,bench(i).map(o=>({...o,off:team[i][o.v].hp<=0})));await summon(i)}}}
  finally{sides=null;tween=keep.tween;say=keep.say;spark=keep.spark;summon=keep.summon;animate=keep.animate;evolve=keep.evolve;hud=keep.hud;open.style.display=''}
- brainEnd(k=>(k?B:A)==winner);slot.forEach(s=>s.clear());[0,1,2,3].forEach(i=>$$('h'+i).hidden=true);$$('btns').innerHTML='';won(winner,winner==A?B:A)}
+ brainEnd(k=>(k?B:A)==winner);slot.forEach(s=>s.clear());[0,1,2,3].forEach(i=>$$('h'+i).hidden=true);$$('btns').innerHTML='';(done||won)(winner,winner==A?B:A)}
 
 // ===== ONLINE TOURNAMENT ROOMS (host runs the battle engine; guests send choices) =====
 const N={host:0,peer:null,conns:{},pending:{},me:''},clean=x=>String(x||'').replace(/[<>&"']/g,'').trim().slice(0,20);
@@ -1605,8 +1597,10 @@ function vote(name,text){if(S.cur)return;const t=text.toLowerCase().trim(),say_=
  if(V.start.size>=need())return startByVote();home()}
 function startByVote(){const n=voteSize(),online=Object.keys(N.conns).filter(k=>N.conns[k].open);V.start.clear();V.size={};V.log=[];
  L.size=Math.max(n,online.length+1);L.byes=false;L.ai=new Set();L.local=hostName();L.guests=new Set(online);lobby();[...box.querySelectorAll('button')].find(b=>b.textContent=='Start draft')?.click()}
-const oldHome=home;home=()=>{if(S.cur)return oldHome();lobbyUp=0;view('GOGOMON UNDISPUTED CHAMPIONSHIP',(S.champ?`👑 Champion: <b>${S.champ.name}</b>`:'No participants yet.')+`<div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0"><button data-host-online style="background:#1d6fe0;color:#fff;font-weight:700;padding:10px 14px;border-radius:8px;border:none;flex:1;min-width:150px">🌐 Host Online Tournament</button><button data-join-online style="background:#287a4a;color:#fff;font-weight:700;padding:10px 14px;border-radius:8px;border:none;flex:1;min-width:150px">🔗 Join Tournament</button></div>`+emptyChart(voteSize())+`<p><button data-tog="menu">☰ Menu</button> <button data-tog="talk">💬 Chat</button></p><div class="mini" data-box="menu" hidden>${chat()}</div><div class="mini" data-box="talk" hidden>${talkBox()}</div>`,
- [['AI trainers',trainers],['Hall of Champions',hall],['Close',()=>box.style.display='none']])};
+home=()=>{lobbyUp=0;Object.values(D.ev).forEach(arRun);
+ const ready=Object.values(D.ev).some(e=>!e.champ&&e.rounds?.at(-1).some(m=>!m[2]&&m[0]===D.me));
+ view('GOGOMON UNDISPUTED CHAMPIONSHIP',(S.champ&&rec(S.champ.name).titles?`👑 Champion: <b>${S.champ.name}</b><br>`:'')+(ready?'<b>🔔 Your match is ready.</b>':'')+emptyChart(voteSize())+arCountdown()+`<p><button data-tog="talk">💬 Chat</button></p><div class="mini" data-box="talk" hidden>${talkBox()}</div>`,
+ [['📅 All tournaments',arena],['Close',()=>box.style.display='none']])};
 document.addEventListener('click',e=>{if(e.target.closest('[data-host-online]'))return lobby();if(e.target.closest('[data-join-online]'))return join()});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-say],[data-send]');if(!b)return;const t=b.dataset.say||b.previousElementSibling.value.trim();if(!t)return;N.c?.open&&!N.host?N.c.send({vote:t}):vote(hostName(),t)});
 // show the button only on the main menu, so it never covers battle controls
@@ -1638,6 +1632,109 @@ document.addEventListener('click',e=>{const g=e.target.closest('[data-tog]');if(
  const b=e.target.closest('[data-talk]');if(!b)return;const t=b.previousElementSibling.value;if(!myGamingId){b.nextElementSibling.textContent='Set your Gaming ID first (Set ID on the main screen).';return}
  ui.draft='';b.previousElementSibling.value='';N.c?.open&&!N.host?N.c.send({talk:t,id:myGamingId}):talk(myGamingId,t)});
 open.onclick=home;
+// ===== DAILY ARENA (everything saved on this device) =====
+const AKEY='gogo-arena-v1',IST=19800000,DAY=864e5;
+let D={users:{},me:null,ai:{},ev:{}};
+try{D=Object.assign(D,JSON.parse(localStorage.getItem(AKEY)))}catch(e){}
+const arSave=()=>{try{localStorage.setItem(AKEY,JSON.stringify(D))}catch(e){}};
+const KINDS_LABEL={practice:'Practice Tournament'},KINDS={evening:['Evening Tournament',17],night:['Night Tournament',21],sunday:['Sunday Grand Championship',18]};
+const arWhen=t=>new Date(t).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})+' IST';
+const arNew=o=>({w:0,l:0,titles:0,rating:1000,...o});
+const arStat=id=>id.startsWith('ai:')?(D.ai[id.slice(3)]??=arNew()):D.users[id];
+const arName=id=>!id?'Bye':id.startsWith('ai:')?'🤖 '+id.slice(3):D.users[id]?.name||'Player';
+const stars=s=>'★'.repeat([980,1040,1100,1180].filter(x=>s.rating>=x).length+1);
+function arNext(kind){let t=new Date(Date.now()+IST);t=Date.UTC(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate(),KINDS[kind][1])-IST;
+ while(t<=Date.now()||(kind==='sunday'&&new Date(t+IST).getUTCDay()!==0))t+=DAY;return t}
+async function arHash(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+let arNote='';
+const arSay=t=>{const m=$$('am');if(m)m.textContent=t;else{arNote=t;arena()}};
+const AF=(id,label,type)=>`<input id="${id}" type="${type||'password'}" placeholder="${label}" style="width:100%">`;
+const arForm=(title,fields,label,fn)=>{view(title,fields,[[label,fn],['Back',arena]]);box.insertAdjacentHTML('beforeend','<p id="am"></p>')};
+async function arSetPw(u,pw){if(pw.length<6)return arSay('Password: at least 6 characters');u.hash=await arHash(u.salt+pw);arSave();arNote='Password changed';arena()}
+function arForgot(){arForm('Reset password',AF('au','Username','text')+AF('ac','Recovery code','text')+AF('ap','New password'),'Reset password',async()=>{
+ const k=$$('au').value.trim().toLowerCase(),u=D.users[k];if(!u?.rc||u.rc!==await arHash(u.salt+$$('ac').value.trim()))return arSay('Wrong username or code');await arSetPw(u,$$('ap').value)})}
+function arPassword(){const u=D.users[D.me];arForm('Change password',AF('ao','Current password')+AF('ap','New password'),'Change password',async()=>{
+ if(u.hash!==await arHash(u.salt+$$('ao').value))return arSay('Current password is wrong');await arSetPw(u,$$('ap').value)})}
+async function arPractice(){const u=D.users[D.me],id='practice'+Date.now();
+ if((u.team||[]).length<6){u.team=[];await chooseTeam(u.name,u.team,()=>POOL().map(d=>d.n).filter(n=>n!=='Solvarax'||isPremId(u.name)))}
+ if(u.team.length===6){D.ev[id]={id,kind:'practice',start:Date.now()-1,reg:{[D.me]:[...u.team]},teams:{},rounds:null,champ:null};arSave()}arena()}
+async function arAuth(isNew){const name=$$('au').value.trim(),pw=$$('ap').value,k=name.toLowerCase();
+ if(!/^\w{3,20}$/.test(name))return arSay('Username: 3-20 letters, numbers or _');
+ if(pw.length<6)return arSay('Password: at least 6 characters');
+ const u=D.users[k];
+ if(!isNew){if(!u||u.hash!==await arHash(u.salt+pw))return arSay('Wrong username or password');D.me=k}
+ else{if(u)return arSay('That username is taken');const salt=String(Math.random()),old=D.users[D.me];
+  D.users[k]=arNew(old?.guest?{...old,guest:false}:{});Object.assign(D.users[k],{name,salt,hash:await arHash(salt+pw)});
+  if(old?.guest){ // move guest progress and entries to the new account
+   for(const e of Object.values(D.ev)){if(e.reg[D.me]){e.reg[k]=e.reg[D.me];delete e.reg[D.me]}
+    e.rounds?.forEach(r=>r.forEach(m=>m.forEach((x,i)=>{if(x===D.me)m[i]=k})));if(e.champ===D.me)e.champ=k}
+   delete D.users[D.me]}
+  D.me=k;const code=String(crypto.getRandomValues(new Uint32Array(1))[0]);D.users[k].rc=await arHash(salt+code);arNote='Write down your recovery code: '+code}
+ arSave();arena()}
+function arLogin(){view('Sign in to the Arena','<input id="au" placeholder="Username" maxlength="20" style="width:100%"><input id="ap" type="password" placeholder="Password" style="width:100%">',[
+ ['Sign in',()=>arAuth(false)],['Create account',()=>arAuth(true)],
+ ['Play as guest',()=>{const k='guest-'+(1000+Math.random()*9000|0);D.users[k]=arNew({name:k,guest:true});D.me=k;arSave();arena()}],['Forgot password',arForgot],['Back',arena]]);box.insertAdjacentHTML('beforeend','<p id="am"></p>')}
+const arPlayer=(e,id)=>{if(!id.startsWith('ai:'))return{name:D.users[id].name,avatar:'👤',team:[...e.reg[id]]};
+ const t=S.roster.find(r=>r.name===id.slice(3));return{...t,ai:1,team:[...e.teams[t.name]]}};
+function arDraft(t){const keep=S.cur,p={...t,ai:1,team:[]};S.cur={players:[p]};try{fillAI(p)}finally{S.cur=keep}return p.team}
+const arPairs=a=>{const r=[];for(let i=0;i<a.length;i+=2){let x=a[i],y=a[i+1]||null;if(y&&x.startsWith('ai:')&&!y.startsWith('ai:'))[x,y]=[y,x];r.push([x,y,y?null:x])}return r};
+function arBracket(e){const humans=shuffle(Object.keys(e.reg)),need=humans.length+2*Math.max(0,4-humans.length);
+ while(S.roster.length<need)newAI();
+ const ais=shuffle(S.roster).slice(0,need).map(t=>{e.teams[t.name]=arDraft(t);return'ai:'+t.name});
+ const first=[];humans.forEach(h=>first.push(h,ais.pop()));e.rounds=[arPairs([...first,...ais])]}
+function arRecord(e,m,win){const lose=m[0]===win?m[1]:m[0],a=arStat(win),b=arStat(lose);if(e.kind==='practice'){m[2]=win;return}
+ const gain=Math.round(32*(1-1/(1+10**((b.rating-a.rating)/400))));a.rating+=gain;b.rating-=gain;a.w++;b.l++;m[2]=win}
+function arRun(e){if(Date.now()<e.start||e.champ||!Object.keys(e.reg).length)return;
+ if(!e.rounds)arBracket(e);
+ while(!e.champ){const r=e.rounds.at(-1);
+  for(const m of r){if(m[2])continue;
+   if(m[0].startsWith('ai:')){const A=arPlayer(e,m[0]),B=arPlayer(e,m[1]);arRecord(e,m,simAIMatch(A,B)===A?m[0]:m[1])}
+   else if(Date.now()>e.start+DAY)arRecord(e,m,m[1]) /* no-show: opponent advances */ }
+  if(r.some(m=>!m[2]))break;
+  const w=r.map(m=>m[2]);if(w.length===1){e.champ=w[0];if(e.kind!=='practice')arStat(w[0]).titles++}else e.rounds.push(arPairs(shuffle(w)))}
+ arSave()}
+async function arPlay(e,m){const A=arPlayer(e,m[0]),B=arPlayer(e,m[1]),ai=B.ai?arStat(m[1]):null,keep=MEM;
+ const restore=()=>{MEM=keep;try{localStorage.setItem(BKEY,JSON.stringify(keep))}catch(x){}};
+ if(ai)MEM=ai.mem||{w:0,l:0,danger:{},last:''}; // each AI has its own memory
+ try{await match(A,B,w=>{if(ai)ai.mem=MEM;restore();arRecord(e,m,w===A?m[0]:m[1]);arRun(e);arSave();arena()})}
+ catch(x){restore();(arNote='Match stopped: '+x.message);arena()}}
+async function arJoin(e,back=arena){const u=D.users[D.me];
+ if((u.team||[]).length<6){u.team=[];await chooseTeam(u.name,u.team,()=>POOL().map(d=>d.n).filter(n=>n!=='Solvarax'||isPremId(u.name)))}
+ if(u.team.length<6)return back();
+ if(Date.now()>=e.start)(arNote='Registration is closed');else{e.reg[D.me]=[...u.team];D.ev[e.id]=e;arSave()}
+ back()}
+function arNextEvent(kind){const start=arNext(kind),id=kind+start;return D.ev[id]||{id,kind,start,reg:{},teams:{},rounds:null,champ:null}}
+const arLeft=t=>{const n=Math.max(0,Math.ceil((t-Date.now())/1000)),p=x=>String(x).padStart(2,'0');return`${p(n/3600|0)}:${p(n/60%60|0)}:${p(n%60)}`};
+function arCountdown(){return['evening','night'].map(k=>{const e=arNextEvent(k),n=Object.keys(e.reg).length;
+ const time=new Date(e.start).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit'});
+ return`<div style="border:2px solid #7c5cd6;border-radius:12px;padding:10px;margin:10px 0">
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;align-items:center;gap:6px;text-align:center">
+<div style="text-align:left"><b>${k==='evening'?'Evening':'Night'}</b><div class="cd" data-start="${e.start}" style="font-size:18px;font-weight:700;font-variant-numeric:tabular-nums">${arLeft(e.start)}</div></div>
+<div><small>Fight time</small><br><b>${time}</b></div>
+<div style="text-align:right">${e.reg[D.me]?'<b>✅ Registered</b>':`<button data-qjoin="${k}" style="padding:10px 18px;font-weight:700;background:#287a4a;color:#fff;border:none;border-radius:8px">Join</button>`}</div></div>
+<div style="text-align:center;margin-top:6px"><small>${n} registered</small></div></div>`}).join('')}
+document.addEventListener('click',async ev=>{const q=ev.target.closest('[data-qjoin]');if(!q)return;const kind=q.dataset.qjoin;
+ if(!D.users[D.me]){const k='guest-'+(1000+Math.random()*9000|0);D.users[k]=arNew({name:k,guest:true});D.me=k;arSave()}
+ await arJoin(arNextEvent(kind),home)});
+setInterval(()=>{for(const el of document.querySelectorAll('.cd')){if(!el.offsetParent)continue;const t=+el.dataset.start;if(Date.now()>=t)return home();el.textContent=arLeft(t)}},1000);
+function arena(){const u=D.users[D.me];if(!u)return view('Tournament times',Object.keys(KINDS).map(k=>`<h3>${KINDS[k][0]}</h3>${arWhen(arNext(k))}`).join('')+'<p>Sign in or play as a guest to join.</p>',[['Join a tournament',arLogin],['Back',home]]);
+ Object.values(D.ev).forEach(arRun);
+ const next=Object.keys(KINDS).map(kind=>{const start=arNext(kind),id=kind+start;return D.ev[id]||{id,kind,start,reg:{},teams:{},rounds:null,champ:null}});
+ const old=Object.values(D.ev).filter(e=>e.start<=Date.now()&&Object.keys(e.reg).length).sort((a,b)=>b.start-a.start).slice(0,3);
+ const sun=Object.values(D.ev).filter(e=>e.kind==='sunday'&&e.champ).sort((a,b)=>b.start-a.start)[0];
+ let html=(arNote?`<p><b>${arNote}</b></p>`:'')+`<b>${u.name}</b> ${u.w}W ${u.l}L, ${u.titles} titles<br>${Object.values(D.users).filter(x=>!x.guest).length} accounts on this device`;
+ if(sun)html+=`<br>👑 Sunday champion: <b>${arName(sun.champ)}</b>, ${arWhen(sun.start)}`;
+ arNote='';const btns=[];
+ for(const e of[...next,...old]){const inIt=e.reg[D.me],m=e.rounds?.at(-1).find(x=>!x[2]&&x[0]===D.me),title=KINDS[e.kind]?.[0]||KINDS_LABEL.practice;
+  const status=e.champ?'Completed, winner '+arName(e.champ):m?'Match ready vs '+arName(m[1]):e.rounds?'In progress':inIt?'Registered':'Registration open';
+  html+=`<h3>${title}</h3>${arWhen(e.start)}<br>${status}. ${Object.keys(e.reg).length} joined.`;
+  if(e.rounds)html+='<small>'+e.rounds.map((r,i)=>`<br>Round ${i+1}: `+r.map(x=>`${arName(x[0])} v ${arName(x[1])}${x[2]?' ('+arName(x[2])+' won)':''}`).join('; ')).join('')+'</small>';
+  if(m)btns.push([`Join match: ${title}`,()=>arPlay(e,m)]);
+  if(e.start>Date.now())btns.push(inIt?[`Cancel ${title}`,()=>{delete e.reg[D.me];arSave();arena()}]:[`Join ${title}`,()=>arJoin(e)])}
+ view('Tournament Arena',html,[...btns,['Change team',()=>{u.team=[];chooseTeam(u.name,u.team,()=>POOL().map(d=>d.n).filter(n=>n!=='Solvarax'||isPremId(u.name))).then(()=>{arSave();arena()})}],
+  ['Start practice now',arPractice],['Leaderboard',arBoard],...(u.guest?[['Create account',arLogin]]:[['Change password',arPassword]]),['Sign out',()=>{D.me=null;arSave();arLogin()}],['Back',home]])}
+function arBoard(){const table=(title,list)=>`<h3>${title}</h3>`+(list.sort((a,b)=>b[1].rating-a[1].rating).slice(0,10).map(([n,s],i)=>`${i+1}. ${n}: ${s.rating}, ${s.w}W ${s.l}L, ${s.titles} titles ${title==='AI trainers'?stars(s):''}`).join('<br>')||'No matches yet.');
+ view('Leaderboard',table('Players',Object.values(D.users).map(s=>[s.name,s]))+table('AI trainers',Object.entries(D.ai)),[['Back',arena]])}
 window.__champ={S:()=>S};
 })();
 </script>
@@ -1682,58 +1779,5 @@ function brainEnd(sideWon){if(online_()||!humans.length)return;const i=ALL.find(
 <script>
 // Some in-app previews block real form submission, so fire the submit handler directly
 document.addEventListener('click',e=>{const b=e.target.closest('button[type=submit]');if(b&&b.form){e.preventDefault();b.form.dispatchEvent(new Event('submit',{cancelable:true}))}});
-</script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script>
-(()=>{
-const cfg=window.SUPABASE_CONFIG;
-const TABLES=('players gogomon battles battle_participants battle_gogomon battle_actions battle_results ai_profiles ai_memories ai_decisions ai_battle_performance ai_strategy_history tournaments tournament_entries tournament_rounds tournament_matches tournament_champions chat_rooms chat_members chat_messages chat_reactions chat_reports').split(' ').map(t=>'gg_'+t);
-const el=(tag,text,css)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(css)e.style.cssText=css;return e};
-const pill=el('button','● Connecting','position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 124px);z-index:70;font:700 11px system-ui;padding:3px 9px;border-radius:99px;border:0;background:#222;color:#fc3;width:auto;min-height:0');
-const panel=el('div','','display:none;position:fixed;inset:30px 10px 10px;z-index:69;overflow:auto;padding:14px;border-radius:12px;background:#140f22;color:#eee;font:14px/1.5 system-ui');
-const state=el('p'),email=el('input'),pass=el('input'),who=el('p','Not signed in.'),out=el('pre','','white-space:pre-wrap;font-size:12px');
-email.type='email';email.placeholder='Email';pass.type='password';pass.placeholder='Password (6+ characters)';
-for(const i of[email,pass])i.style.cssText='display:block;width:100%;padding:8px;margin:4px 0;font:14px system-ui';
-const btn=(text,fn)=>{const b=el('button',text,'margin:3px;padding:8px 12px;font:700 13px system-ui');b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){who.textContent='Failed: '+e.message}b.disabled=false};return b};
-let db=null;
-const set=(text,color)=>{pill.textContent='● '+text;pill.style.color=color;state.textContent='Server: '+text};
-async function ping(){
- set('Connecting','#fc3');
- try{if(!window.supabase)throw 0;
-  const r=await fetch(cfg.url+'/auth/v1/health',{headers:{apikey:cfg.anonKey},signal:AbortSignal.timeout(8000)});
-  if(!r.ok)throw 0;
-  if(!db){db=window.supabase.createClient(cfg.url,cfg.anonKey);
-   db.auth.onAuthStateChange((_,s)=>{who.textContent=s?'Signed in as '+s.user.email:'Not signed in.'})}
-  set('Connected','#5e8');
- }catch(e){set('Disconnected','#f77')}
-}
-const need=()=>{if(!db)throw new Error('not connected to the server')};
-async function auth(method){need();
- const{data,error}=await db.auth[method]({email:email.value.trim(),password:pass.value});
- if(error)throw error;
- pass.value='';
- if(!data.session)who.textContent='Account request sent. Check your email to confirm it, then sign in.';
-}
-async function check(){need();out.textContent='Checking…';
- const lines=await Promise.all(TABLES.map(async t=>{
-  const{error}=await db.from(t).select('*').limit(1);
-  if(!error)return'OK       '+t;
-  const c=error.code;
-  const label=c==='PGRST205'||c==='42P01'?'MISSING':c==='42501'?'BLOCKED':c==='42P17'?'RLS LOOP':'ERROR';
-  return label+'  '+t+'  ('+(c||'')+' '+error.message+')';
- }));
- out.textContent=lines.join('\n');
-}
-panel.append(state,btn('Retry connection',ping),el('h3','Account'),who,email,pass,
- btn('Sign in',()=>auth('signInWithPassword')),btn('Create account',()=>auth('signUp')),
- btn('Sign out',async()=>{need();const{error}=await db.auth.signOut();if(error)throw error}),
- el('p','Your Gaming ID and progress are still saved on this device only.'),
- el('h3','Database check'),btn('Check tables',check),out,btn('Close',()=>panel.style.display='none'));
-// keep game keyboard shortcuts from seeing what is typed here
-panel.addEventListener('keydown',e=>e.stopPropagation());
-pill.onclick=()=>panel.style.display=panel.style.display==='none'?'block':'none';
-document.body.append(pill,panel);
-ping();
-})();
 </script>
 </body></html>
